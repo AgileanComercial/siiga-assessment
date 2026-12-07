@@ -145,7 +145,7 @@ td .q{margin-top:4pt}
 .ir{display:flex;gap:16pt;padding:16pt 0;border-bottom:1pt solid var(--fio2);align-items:baseline}
 /* v2.10: aproveita o espaço vertical das p07 e p08 */
 .d3 .t{font-size:14.5pt}.d3 .h{font-size:23pt;margin:8pt 0 12pt}.d3 li{font-size:17pt;padding:14pt 0}.d3 .ft{margin-top:18pt;font-size:14.5pt}
-.p8 .ir{padding:18pt 0}.p8 .ir .tt{font-size:19.5pt!important}.p8 .ir .dd{font-size:16pt!important;margin-top:5pt}
+.p8 .ir{padding:18pt 0}.p8.res .ir{padding:9pt 0}.p8 .ir .tt{font-size:19.5pt!important}.p8 .ir .dd{font-size:16pt!important;margin-top:5pt}
 /* v2.11: atribuição das falas */
 .q .qa{display:block;font-size:.84em;letter-spacing:.02em;margin-top:2pt;color:var(--mut)}
 

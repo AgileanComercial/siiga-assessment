@@ -1,12 +1,29 @@
-// Gerar Proposta SIIGA (v2): proposta comercial em PDF 16:9 (1440pt x 810pt), 17 paginas, identidade Agilean.
+// Gerar Proposta SIIGA (v2): proposta comercial em PDF 16:9 (1440pt x 810pt), identidade Agilean, em dois modos:
+// APRESENTACAO (17 paginas, completa, so para apresentar ao vivo) e RESUMIDA (13 paginas, para enviar ao cliente).
 // Porte do template da proposta SIIGA (17 paginas, 16:9) para a ferramenta. Entradas: openPropostaSiiga() (formulario "Ficha da proposta")
 // e generatePropostaSiiga() (gera com o que estiver em S.proposta). Reaproveita os motores do diagnostico (ptModel,
 // getGapPlan, gapsNumerados, calculateROI) sem alterar nenhum calculo. A folha de estilo (proposta-siiga.css) so e
 // carregada dentro de um iframe de geracao: nada vaza para a ferramenta. Nunca sai tarja de campo em aberto: o
 // formulario valida os campos obrigatorios e o que for opcional simplesmente nao aparece.
 
-var PS_VERSAO = '2.0';
-var PS_TOTAL = 17;
+var PS_VERSAO = '2.1';
+var PS_TOTAL = 17;                    // proposta de APRESENTACAO (completa): so para apresentar ao vivo, nunca enviar
+// Proposta RESUMIDA (para ENVIO ao cliente; padrao do Israel, 07/12/2026): mostra o que o cliente recebe e quanto ganha,
+// nunca como a Agilean faz. Sai: metodologia do diagnostico (pontos max.), pessoas/processos/tecnologia, estrutura do
+// escopo (itens e pontos por pilar), pagina do workshop, valores por fonte de perda e Gantt por pilar.
+var PS_ORDEM = {
+  apresentacao: ['capa', 'met', 'res', 'falhas', 'perda', 'obj', 'dim', 'incl', 'est', 'ent', 'ws', 'cron', 'pil', 'inv', 'fac', 'prox', 'par'],
+  resumida: ['capa', 'res', 'falhas', 'perda', 'obj', 'incl', 'ent', 'cron', 'pil', 'inv', 'fac', 'prox', 'par']
+};
+// Escopo em resumo (versao resumida): uma linha de RESULTADO por pilar, sem itens, ferramentas ou sequencia
+var PS_PILARES_RESULTADO = {
+  1: 'Planejamento da produção estruturado e integrado ao orçamento.',
+  2: 'Restrições antecipadas, com as áreas de apoio integradas ao planejamento da obra.',
+  3: 'Compromissos do canteiro cumpridos e produção apontada desde o início.',
+  4: 'Indicadores de desempenho e evolução da maturidade apresentados à diretoria.'
+};
+var PS_VISITAS_RESUMIDA = ['No início do projeto.', 'No meio do escopo.', 'Na conclusão do escopo de consultoria.'];
+function psModo(m) { return m === 'resumida' ? 'resumida' : 'apresentacao'; }
 var PS_MAX_FALAS = 10;                // limite de falas do cliente (decisao do Israel: ate 10)
 var PS_CREME = '#FAF7F5';
 
@@ -263,12 +280,16 @@ function psFalasEfetivas(f) {
 }
 
 // ── Montagem das paginas ─────────────────────────────────────────────────────────────────────
-function psBuildPages(f, imgs) {
+function psBuildPages(f, imgs, modo) {
   var M = psModel(f);
   imgs = imgs || {};
+  modo = psModo(modo);
+  var RES = modo === 'resumida', ORDEM = PS_ORDEM[modo];
   var EF = M.E;                                   // nome completo (capa)
   var E = psNomeCurtoFmt(f.nomeCurto || M.empresa); // nome curto (texto corrido)
-  var esc = psEsc, T = PS_TOTAL;
+  var esc = psEsc, T = ORDEM.length;
+  // numero de pagina por posicao na ordem do modo (paginas e referencias cruzadas resolvidas no fim)
+  var PGREF = function(k) { return '@@PG:' + k + '@@'; };
   var es = f.escopo, inv = f.inv;
   var f5 = !!es.fase5, nF5 = f5 ? es.fase5Obras : 0, dF5 = es.fase5Dias || 60;
   var emp = esc(M.empresa);
@@ -283,9 +304,9 @@ function psBuildPages(f, imgs) {
   var nPrio = M.nPrio, prioTxt = nPrio === 1 ? 'Prioridade 01' : 'Prioridades 01 a ' + psPad(nPrio);
   var EYE = function(t) { return '<div style="font-size:15pt;font-weight:700;letter-spacing:.2em;text-transform:uppercase;color:var(--laranja)">' + t + '</div>'; };
   var pg = {};
-  function page(n, title, body, aside, run) {
-    var nn2 = psPad(n);
-    return '<section class="page" id="p' + n + '">' + RUN(nn2 + ' ' + esc(run || title)) + '<div class="sec">' + nn2 + '</div><div class="h1">' + esc(title) + '</div>' + (aside || '') + body +
+  function page(n, title, body, aside, run) { // n: so referencia; o numero real vem da posicao na ordem do modo
+    var nn2 = '@@N@@';
+    return '<section class="page" id="p@@I@@">' + RUN(nn2 + ' ' + esc(run || title)) + '<div class="sec">' + nn2 + '</div><div class="h1">' + esc(title) + '</div>' + (aside || '') + body +
       '<div class="foot"><span>Agilean</span><span>' + nn2 + ' / ' + T + '</span></div></section>';
   }
 
@@ -297,9 +318,11 @@ function psBuildPages(f, imgs) {
     logoBox = '<div class="abs" style="right:75pt;top:51pt;width:230pt;height:73pt;display:flex;align-items:center;justify-content:flex-end"><img src="' + logo.url + '" style="' + (wide ? 'width:230pt;height:auto' : 'height:66pt') + ';display:block" alt="' + emp + '"></div>';
   }
   var dataL = psDataLonga(f.reuniao && f.reuniao.data), horaL = psHoraBR(f.reuniao && f.reuniao.hora);
+  // resumida: e enviada depois da reuniao; a capa leva a data do envio (hoje) e nao leva o horario da reuniao
+  var dataCapa = RES ? psDataLonga(psHojeMais(0)) : dataL;
   var capaInfo = '';
-  if (dataL) capaInfo += '<div class="abs" style="left:75pt;top:714pt"><div class="lab">Data</div><div style="font-size:17pt;font-weight:500;color:var(--titulo);margin-top:7pt">' + dataL + '</div></div>';
-  if (horaL) capaInfo += '<div class="abs" style="left:380pt;top:714pt"><div class="lab">Reunião com a diretoria</div><div style="font-size:17pt;font-weight:500;color:var(--titulo);margin-top:7pt">' + horaL + '</div></div>';
+  if (dataCapa) capaInfo += '<div class="abs" style="left:75pt;top:714pt"><div class="lab">Data</div><div style="font-size:17pt;font-weight:500;color:var(--titulo);margin-top:7pt">' + dataCapa + '</div></div>';
+  if (horaL && !RES) capaInfo +='<div class="abs" style="left:380pt;top:714pt"><div class="lab">Reunião com a diretoria</div><div style="font-size:17pt;font-weight:500;color:var(--titulo);margin-top:7pt">' + horaL + '</div></div>';
   pg.capa = '<section class="page" id="p1"><div class="topbar"></div>' +
     '<div class="abs" style="left:75pt;top:66pt;height:40pt;display:flex;align-items:center;gap:15pt"><img src="img/proposta/icon_orange.png" style="height:28pt" alt=""><span style="font-size:22.5pt;font-weight:700;color:var(--titulo)">Agilean</span></div>' +
     logoLab + logoBox +
@@ -317,17 +340,19 @@ function psBuildPages(f, imgs) {
     '<div class="aside"><div class="blk"><div class="lab">Referência SIIGA</div><div class="big" style="margin-top:6pt">' + M.score.max + '</div><div style="font-size:15pt;margin-top:2pt">pontos máximos</div></div></div>');
 
   // 03 resumo
-  var pilh = M.pilares.map(function(p) { var pct = Math.round(p.pct * 100); return '<div><div class="lab" style="margin-bottom:4pt">Pilar ' + p.n + '</div><div class="nm">' + esc(p.nome) + '</div><div class="pc">' + pct + '%<small>' + psNumBR(p.pts, p.pts % 1 ? 1 : 0) + ' de ' + p.max + '</small></div><div class="bar"><i style="width:' + Math.min(100, pct) + '%"></i></div></div>'; }).join('');
+  var pilh = M.pilares.map(function(p) { var pct = Math.round(p.pct * 100); return '<div><div class="lab" style="margin-bottom:4pt">Pilar ' + p.n + '</div><div class="nm">' + esc(p.nome) + '</div><div class="pc">' + pct + '%' + (RES ? '' : '<small>' + psNumBR(p.pts, p.pts % 1 ? 1 : 0) + ' de ' + p.max + '</small>') + '</div><div class="bar"><i style="width:' + Math.min(100, pct) + '%"></i></div></div>'; }).join('');
   var MAXP = 14, pts3 = M.pontos.slice(0, MAXP);
-  var rows3 = pts3.map(function(p) { return '<tr><td style="width:62pt;padding-left:' + (p.prio ? 0 : 17) + 'pt">' + (p.prio ? mk : '') + nn(p.n) + '</td><td style="' + (p.prio ? 'font-weight:600' : '') + '">' + esc(p.titulo) + '</td><td class="m" style="width:90pt">' + (p.pil ? 'Pilar ' + p.pil : '') + '</td></tr>'; }).join('');
-  if (M.pontos.length > MAXP) rows3 += '<tr><td></td><td class="m" colspan="2">+ ' + (M.pontos.length - MAXP) + ' pontos críticos adicionais registrados no diagnóstico</td></tr>';
+  var rows3 = pts3.map(function(p) { return '<tr><td style="width:62pt;padding-left:' + (p.prio ? 0 : 17) + 'pt">' + (p.prio ? mk : '') + nn(p.n) + '</td><td style="' + (p.prio ? 'font-weight:600' : '') + '">' + esc(p.titulo) + '</td>' + (RES ? '' : '<td class="m" style="width:90pt">' + (p.pil ? 'Pilar ' + p.pil : '') + '</td>') + '</tr>'; }).join('');
+  if (M.pontos.length > MAXP) rows3 += '<tr><td></td><td class="m"' + (RES ? '' : ' colspan="2"') + '>+ ' + (M.pontos.length - MAXP) + ' pontos críticos adicionais registrados no diagnóstico</td></tr>';
   var nivel = psCap(String(M.score.nivel).replace(/Parcialmente Estruturado/, 'Em alerta').toLowerCase().replace(/\s*\/\s*/g, ', '));
   var moTxt = { terceirizada: 'Terceirizada', propria: 'Própria', mista: 'Mista' }[M.mo] || '';
   var orcTxt = M.orc >= 1e6 ? 'R$ ' + psNumBR(M.orc / 1e6, M.orc % 1e6 ? 1 : 0) + ' mi' : psMoney(M.orc);
   var body3 = '<div class="abs" style="left:385pt;right:75pt;top:148pt"><div class="pil">' + pilh + '</div></div>' +
     '<div class="abs" style="left:385pt;right:75pt;top:312pt"><div class="lab d" style="margin-bottom:8pt;display:flex;justify-content:space-between"><span>' + M.pontos.length + ' pontos críticos</span><span style="color:var(--mut)">' + mk + prioTxt + '</span></div>' +
-    '<table><thead><tr><th>#</th><th>Ponto crítico</th><th>Pilar</th></tr></thead><tbody>' + rows3 + '</tbody></table></div>';
-  var aside3 = '<div class="abs" style="left:75pt;top:162pt;width:270pt;border-top:1pt solid var(--fio);padding-top:12pt"><div class="lab">Score de maturidade</div><div style="font-size:48pt;font-weight:700;color:var(--laranja-prof);line-height:1.1;margin-top:4pt">' + psNumBR(M.score.score, M.score.score % 1 ? 1 : 0) + '<span style="font-size:24pt;color:var(--mut)">/' + M.score.max + '</span></div><div style="font-size:15pt;color:var(--corpo);margin-top:2pt">' + esc(nivel) + '</div></div>' +
+    '<table><thead><tr><th>#</th><th>Ponto crítico</th>' + (RES ? '' : '<th>Pilar</th>') + '</tr></thead><tbody>' + rows3 + '</tbody></table></div>';
+  // resumida: score em % (sem a escala de pontos do metodo)
+  var scoreTxt = RES ? Math.round(M.score.score / M.score.max * 100) + '%' : psNumBR(M.score.score, M.score.score % 1 ? 1 : 0) + '<span style="font-size:24pt;color:var(--mut)">/' + M.score.max + '</span>';
+  var aside3 = '<div class="abs" style="left:75pt;top:162pt;width:270pt;border-top:1pt solid var(--fio);padding-top:12pt"><div class="lab">Score de maturidade</div><div style="font-size:48pt;font-weight:700;color:var(--laranja-prof);line-height:1.1;margin-top:4pt">' + scoreTxt + '</div><div style="font-size:15pt;color:var(--corpo);margin-top:2pt">' + esc(nivel) + '</div></div>' +
     '<div class="abs" style="left:75pt;top:336pt;width:270pt;border-top:1pt solid var(--fio);padding-top:12pt"><div class="lab d" style="margin-bottom:12pt">Base informada</div>' +
     '<div class="kv"><div class="lab">Orçamento médio por obra</div><div class="v">' + orcTxt + '</div></div><div class="kv"><div class="lab">Prazo</div><div class="v">' + M.prazo + ' meses</div></div><div class="kv"><div class="lab">Obras</div><div class="v">' + M.obras + '</div></div>' +
     (moTxt ? '<div class="kv"><div class="lab">Mão de obra</div><div class="v">' + moTxt + '</div></div>' : '') + '</div>';
@@ -343,7 +368,7 @@ function psBuildPages(f, imgs) {
     });
     return '<tr><td style="width:500pt;font-weight:600;padding-right:36pt">' + esc(p.falha) + '</td><td style="color:var(--corpo)">' + esc(desc) + fs.map(function(x) { return quoteSpan(x.texto); }).join('') + '</td></tr>';
   }).join('');
-  var nota4 = M.pontos.length > 7 ? '<div style="margin-top:10pt;font-size:13.5pt;line-height:1.3;color:#6B5A50">Os demais ' + (M.pontos.length - 7) + ' pontos críticos estão no resumo do diagnóstico (página 3).</div>' : '';
+  var nota4 = M.pontos.length > 7 ? '<div style="margin-top:10pt;font-size:13.5pt;line-height:1.3;color:#6B5A50">Os demais ' + (M.pontos.length - 7) + ' pontos críticos estão no resumo do diagnóstico (página ' + PGREF('res') + ').</div>' : '';
   pg.falhas = page(4, 'Falhas atuais identificadas', '<div class="c rm"><table><thead><tr><th>Falha</th><th>Situação registrada</th></tr></thead><tbody>' + rows4 + '</tbody></table></div>',
     '<div class="aside"><div class="blk"><div class="lab">Registradas no diagnóstico</div><div class="big" style="margin-top:6pt">' + pts4.length + '</div>' + nota4 + '</div></div>');
 
@@ -355,7 +380,14 @@ function psBuildPages(f, imgs) {
   var nCart = 1 + nF5;
   var totCart = f5 ? '<tr><td style="font-weight:700">Total em ' + nCart + ' obras (piloto + ' + nF5 + ' opcionais)</td><td class="r" style="font-weight:700">' + psMil(M.perdaTot * nCart) + '</td><td class="r" style="font-weight:700">' + psMil(M.ganhoTot * nCart) + '</td></tr>' : '';
   var cons = '<div style="margin-top:12pt;font-size:13.5pt;color:#6B5A50">Cenário conservador (50% do ganho): ' + psMil(M.ganhoTot * 0.5) + '/mês por obra' + (f5 ? '; ' + psMil(M.ganhoTot * 0.5 * nCart) + '/mês em ' + nCart + ' obras (piloto + ' + nF5 + ' opcionais)' : '') + '.</div>';
-  pg.perda = page(5, 'Perda e ganho mensal', '<div class="c"><div class="kp"><div><div class="lab">Perda estimada por mês</div><div class="v" style="color:var(--perda)">' + psMil(M.perdaTot) + '</div></div><div><div class="lab">Ganho mensal</div><div class="v" style="color:var(--verde)">' + psMil(M.ganhoTot) + '</div></div></div>' +
+  var kp5 = '<div class="kp"><div><div class="lab">Perda estimada por mês</div><div class="v" style="color:var(--perda)">' + psMil(M.perdaTot) + '</div></div><div><div class="lab">Ganho mensal</div><div class="v" style="color:var(--verde)">' + psMil(M.ganhoTot) + '</div></div></div>';
+  var totRows = '<tr><td class="tot">Total por obra</td><td class="tot r" style="color:var(--perda)">' + psMil(M.perdaTot) + '</td><td class="tot r" style="color:var(--verde)">' + psMil(M.ganhoTot) + '</td></tr>' + totCart;
+  if (RES) // resumida: as fontes aparecem so pelo nome; o valor de cada uma (e o calculo) fica protegido
+    pg.perda = page(5, 'Perda e ganho mensal', '<div class="c">' + kp5 +
+      '<div class="lab d" style="margin:30pt 0 8pt">Fontes de perda consideradas</div><div style="display:flex;border-top:1.5pt solid var(--titulo);border-bottom:1pt solid var(--fio2)">' +
+      M.fontes.map(function(x) { return '<div style="flex:1;padding:12pt 16pt 12pt 0;font-size:18pt;font-weight:600;color:var(--titulo)"><span class="mk" style="background:var(--perda)"></span>' + esc(x.label) + '</div>'; }).join('') + '</div>' +
+      '<table style="margin-top:34pt"><thead><tr><th></th><th class="r">Perda/mês</th><th class="r">Ganho/mês</th></tr></thead><tbody>' + totRows + '</tbody></table>' + cons + '</div>');
+  else pg.perda = page(5, 'Perda e ganho mensal', '<div class="c"><div class="kp"><div><div class="lab">Perda estimada por mês</div><div class="v" style="color:var(--perda)">' + psMil(M.perdaTot) + '</div></div><div><div class="lab">Ganho mensal</div><div class="v" style="color:var(--verde)">' + psMil(M.ganhoTot) + '</div></div></div>' +
     '<div style="margin-top:14pt;border-top:1.5pt solid var(--titulo)">' + bars + '</div>' +
     '<table style="margin-top:22pt"><thead><tr><th>Fonte de perda</th><th class="r">Perda/mês</th><th class="r">Ganho/mês</th></tr></thead><tbody>' + trs +
     '<tr><td class="tot">Total por obra</td><td class="tot r" style="color:var(--perda)">' + psMil(M.perdaTot) + '</td><td class="tot r" style="color:var(--verde)">' + psMil(M.ganhoTot) + '</td></tr>' + totCart + '</tbody></table>' + cons + '</div>',
@@ -379,7 +411,15 @@ function psBuildPages(f, imgs) {
   var prepx = prep.map(function(x) { return irow(x[0], x[1], x[2], 20); }).join('');
   var pilx = PS_PILARES.map(function(p) { return irow('P' + p.n, p.nome, p.resumo, 24, true); }).join('');
   var f5band = f5 ? '<div class="apoiow" style="top:690pt"><span class="t">Fase 5 · Ativação nas demais obras</span><span class="tx">Opcional, até ' + dF5 + ' dias.</span></div>' : '';
-  pg.incl = page(8, 'O que está incluído no escopo', '<div class="abs" style="left:385pt;right:75pt;top:150pt;display:flex;justify-content:space-between;align-items:baseline">' + EYE('Escopo do projeto') + '<span class="lab" style="color:var(--laranja-prof)">4 meses · Metodologia SIIGA</span></div>' +
+  if (RES) { // resumida: "Escopo em resumo" (uma linha de resultado por fase e pilar, sem itens, pontos ou sequencia)
+    var prepR = [['01', 'Diagnóstico aprofundado', 'Com as áreas de apoio, para o plano de ação ' + E.da + '.'], ['02', 'Formação Lean do time', 'Até ' + part + ' participantes, na opção escolhida ' + psPor(f.piloto.quem) + '.']];
+    var pilR = PS_PILARES.map(function(p) { return irow('P' + p.n, p.nome, PS_PILARES_RESULTADO[p.n], 24, true); }).join('');
+    var topB = f5 ? 656 : 706;
+    var bandsR = '<div class="apoiow" style="top:' + topB + 'pt;padding:8pt 0"><span class="t">Implementação ativa</span><span class="tx">Aplicada e acompanhada em empreendimento real, nos ritos da obra, e não apenas em sala.</span></div>' +
+      (f5 ? '<div class="apoiow" style="top:706pt;padding:8pt 0"><span class="t">Fase 5 · Demais obras</span><span class="tx">Opcional, até ' + dF5 + ' dias, conduzida ' + esc(psPor(f.piloto.quem)) + ' ou pela Agilean.</span></div>' : '');
+    pg.incl = page(8, 'Escopo em resumo', '<div class="abs" style="left:385pt;right:75pt;top:150pt;display:flex;justify-content:space-between;align-items:baseline">' + EYE('Escopo do projeto') + '<span class="lab" style="color:var(--laranja-prof)">4 meses · Metodologia SIIGA</span></div>' +
+      '<div class="cw p8 res" style="top:200pt;display:flex;gap:44pt"><div style="width:400pt"><div class="lab d" style="margin-bottom:8pt">Preparação · Fase 0</div><div class="irs">' + prepR.map(function(x) { return irow(x[0], x[1], x[2], 20); }).join('') + '</div></div><div style="flex:1"><div class="lab d" style="margin-bottom:8pt">Execução · 4 pilares</div><div class="irs">' + pilR + '</div></div></div>' + bandsR);
+  } else pg.incl = page(8,'O que está incluído no escopo', '<div class="abs" style="left:385pt;right:75pt;top:150pt;display:flex;justify-content:space-between;align-items:baseline">' + EYE('Escopo do projeto') + '<span class="lab" style="color:var(--laranja-prof)">4 meses · Metodologia SIIGA</span></div>' +
     '<div class="cw p8" style="top:200pt;display:flex;gap:44pt"><div style="width:400pt"><div class="lab d" style="margin-bottom:8pt">Preparação · Fase 0</div><div class="irs">' + prepx + '</div></div><div style="flex:1"><div class="lab d" style="margin-bottom:8pt">Execução · 4 pilares</div><div class="irs">' + pilx + '</div></div></div>' + f5band);
 
   // 09 estrutura do escopo (pontos do diagnostico distribuidos por pilar, prioridades em destaque)
@@ -424,12 +464,15 @@ function psBuildPages(f, imgs) {
   var vis = vsel.map(function(i) { return PS_VISITAS[i]; });
   var marks = vis.map(function(v, i) { return '<span class="vm" style="left:' + pc(v[1]) + '"><s></s><u>' + (i + 1) + '</u></span>'; }).join('');
   var visrow = '<div class="grow g5"><div class="l">Visitas presenciais</div><div class="tp">' + ticks + marks + '</div></div>';
-  var visx = vis.map(function(v, i) { return '<div><span class="nn p" style="font-size:16pt">Visita ' + (i + 1) + '</span><div style="font-size:15pt;line-height:1.3;margin-top:3pt">' + v[2] + '</div></div>'; }).join('');
+  // resumida: o momento de cada visita sem citar o pilar (a sequencia de implantacao fica protegida)
+  var visx = vis.map(function(v, i) { return '<div><span class="nn p" style="font-size:16pt">Visita ' + (i + 1) + '</span><div style="font-size:15pt;line-height:1.3;margin-top:3pt">' + (RES ? PS_VISITAS_RESUMIDA[vsel[i]] : v[2]) + '</div></div>'; }).join('');
   var f0 = es.fase0Dias + (es.fase0Dias === 1 ? ' dia' : ' dias');
   var f5row = f5 ? grow('Fase 5 · Ativação nas demais obras (opcional)', 4, D1, 'até ' + dF5 + ' dias · opcional', '#E8AD8B', '', 'font-size:12pt;padding:0 8pt;color:var(--titulo);background-image:' + hatch + ';background-color:#E8AD8B') : '';
-  pg.cron = page(12, 'Cronograma e visitas', '<div class="cw" style="top:150pt">' + axis +
+  // resumida: uma barra unica para o escopo (sem o Gantt por pilar)
+  var ganttRows = RES ? grow('Escopo de consultoria', 0, 4, 'Fase 0 e Pilares 1 a 4 · 4 meses', '#3D2E22', '', 'font-size:12pt;padding:0 8pt') :
     grow('Fase 0 · Preparação<br>' + f0, -0.2, 0, '', '#8A6E5A', '<span style="position:absolute;left:calc(' + pc(0) + ' + 8pt);top:50%;transform:translateY(-50%);font-size:12pt;color:var(--titulo);white-space:nowrap">' + f0 + ', antes do Mês 1</span>') +
-    PS_PILARES.map(function(p) { return grow('Pilar ' + p.n + ' · ' + esc(p.nome), p.n - 1, p.n, 'Pilar ' + p.n, '#3D2E22', '', 'font-size:12pt;padding:0 6pt'); }).join('') + f5row + visrow +
+    PS_PILARES.map(function(p) { return grow('Pilar ' + p.n + ' · ' + esc(p.nome), p.n - 1, p.n, 'Pilar ' + p.n, '#3D2E22', '', 'font-size:12pt;padding:0 6pt'); }).join('');
+  pg.cron = page(12, 'Cronograma e visitas', '<div class="cw" style="top:150pt">' + axis + ganttRows + f5row + visrow +
     '<div class="lab d" style="margin:22pt 0 8pt">Visitas e viagens</div><div class="cols3 rit3 vis3"><div style="flex:3.2"><div style="font-size:15pt;font-weight:700;color:var(--titulo);margin-bottom:8pt">' + nV + (nV === 1 ? ' visita presencial' : ' visitas presenciais') + '</div><div class="v3" style="grid-template-columns:repeat(' + nV + ',1fr)">' + visx + '</div></div></div>' +
     '<div style="margin-top:12pt;font-size:15pt;font-weight:600;color:var(--titulo)">Custos de deslocamento e hospedagem da equipe Agilean por conta ' + esc(E.da) + '.</div></div>');
 
@@ -462,14 +505,15 @@ function psBuildPages(f, imgs) {
     '<div class="cw" style="top:702pt;border-left:4pt solid var(--laranja);padding-left:16pt;font-size:17pt;font-weight:700;color:var(--titulo);line-height:1.35">Custos de deslocamento e hospedagem da equipe Agilean ficam a cargo ' + esc(E.da) + ' e não estão incluídos nesta proposta comercial.</div>');
 
   // 15 proximos passos
-  var passos15 = [['01', psCap(f.piloto.quem) + ' define a obra-piloto', (crit.length === 1 ? 'Com base no critério da página 13.' : 'Com base nos critérios da página 13.')], ['02', 'Aprofundamos o diagnóstico', 'Com todas as áreas de apoio na mesa.'], ['03', 'Kick-off da obra-piloto', 'Workshop Lean Experience.']];
+  var passos15 = [['01', psCap(f.piloto.quem) + ' define a obra-piloto', (crit.length === 1 ? 'Com base no critério da página ' : 'Com base nos critérios da página ') + PGREF('pil') + '.'], ['02', 'Aprofundamos o diagnóstico', 'Com todas as áreas de apoio na mesa.'], ['03', 'Kick-off da obra-piloto', RES ? 'Formação Lean escolhida.' : 'Workshop Lean Experience.']];
   var rows15 = passos15.map(function(p) { return '<tr><td style="width:60pt"><span class="nn p">' + p[0] + '</span></td><td style="width:380pt;font-weight:700;font-size:19pt">' + esc(p[1]) + '</td><td>' + p[2] + '</td></tr>'; }).join('');
   var cts = (f.contatos || []).filter(function(c) { return c && c.nome && c.nome.trim(); }).slice(0, 2);
   var ctHtml = cts.map(function(c, i) {
-    return '<div class="abs" style="left:' + (i === 0 ? 380 : 760) + 'pt;top:524pt"><div class="lab"' + (i ? ' aria-hidden="true"' : '') + '>' + (i === 0 ? 'Contatos comerciais' : '&nbsp;') + '</div><div style="font-size:19pt;font-weight:600;color:var(--titulo);margin-top:7pt">' + esc(c.nome) + '</div>' +
+    var xs = RES ? [75, 455] : [380, 760]; // resumida: sem o bloco da reuniao, os contatos ocupam o inicio da linha
+    return '<div class="abs" style="left:' + xs[i] + 'pt;top:524pt"><div class="lab"' + (i ? ' aria-hidden="true"' : '') + '>' + (i === 0 ? 'Contatos comerciais' : '&nbsp;') + '</div><div style="font-size:19pt;font-weight:600;color:var(--titulo);margin-top:7pt">' + esc(c.nome) + '</div>' +
       (c.cargo ? '<div style="font-size:15pt;margin-top:2pt">' + esc(c.cargo) + '</div>' : '') + (c.email ? '<div style="font-size:15pt;margin-top:2pt">' + esc(c.email) + '</div>' : '') + (c.tel ? '<div style="font-size:15pt;margin-top:2pt">' + esc(c.tel) + '</div>' : '') + '</div>';
   }).join('');
-  var reun = dataL ? '<div class="abs" style="left:75pt;top:524pt"><div class="lab">Reunião de apresentação</div><div style="font-size:19pt;font-weight:600;color:var(--titulo);margin-top:7pt">' + psDataBR(f.reuniao.data) + (horaL ? ', ' + horaL : '') + '</div></div>' : '';
+  var reun = (dataL && !RES) ? '<div class="abs" style="left:75pt;top:524pt"><div class="lab">Reunião de apresentação</div><div style="font-size:19pt;font-weight:600;color:var(--titulo);margin-top:7pt">' + psDataBR(f.reuniao.data) + (horaL ? ', ' + horaL : '') + '</div></div>' : '';
   var fac = [['fac_barros', 'Barros Neto', ['Professor da UFC', 'Líder do GERCON', 'Referência nacional em Lean Construction']],
     ['fac_mourao', 'Alexandre Mourão', ['CEO CCR Engenharia', 'Comitê Inovacon-CE', 'Experiência prática em inovação, produção e sustentabilidade']],
     ['fac_andre', 'André Quinderé', ['CEO Agilean', 'Atuação direta em canteiros, tecnologia, Lean e eficiência operacional']]];
@@ -487,10 +531,13 @@ function psBuildPages(f, imgs) {
     '<div class="abs" style="left:75pt;right:75pt;top:528pt;border-top:1.5pt solid var(--titulo);padding-top:12pt;display:flex;justify-content:space-between;align-items:baseline">' + kph + '</div>' +
     '<div class="abs" style="left:75pt;right:75pt;top:610pt;border-top:1pt solid var(--fio);padding-top:16pt;display:flex;gap:16pt">' + prh + '</div>');
 
-  var order = ['capa', 'met', 'res', 'falhas', 'perda', 'obj', 'dim', 'incl', 'est', 'ent', 'ws', 'cron', 'pil', 'inv', 'fac', 'prox', 'par'];
-  var html = order.map(function(k) { return pg[k]; });
-  if (html.length !== PS_TOTAL) throw new Error('Proposta: número de páginas diferente de ' + PS_TOTAL);
-  return { pages: html, model: M };
+  var pos = {}; ORDEM.forEach(function(k, i) { pos[k] = i + 1; });
+  var html = ORDEM.map(function(k, i) {
+    return pg[k].replace(/@@N@@/g, psPad(i + 1)).replace(/@@I@@/g, String(i + 1))
+      .replace(/@@PG:(\w+)@@/g, function(_, ref) { if (!pos[ref]) throw new Error('Proposta: referência a página ausente (' + ref + ')'); return String(pos[ref]); });
+  });
+  if (html.length !== T) throw new Error('Proposta: número de páginas diferente de ' + T);
+  return { pages: html, model: M, modo: modo };
 }
 function psDocHtml(pages, titulo) {
   return '<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><title>' + psEsc(titulo) + '</title><link rel="stylesheet" href="proposta-siiga.css"></head><body>' + pages.join('\n') + '</body></html>';
@@ -531,13 +578,14 @@ function psPreparaImagens(f) {
 // ── Geracao do PDF ───────────────────────────────────────────────────────────────────────────
 function generatePropostaSiiga(opts) {
   opts = opts || {};
+  var modo = psModo(opts.modo);              // 'apresentacao' (completa, so ao vivo) ou 'resumida' (para enviar)
   var f = opts.ficha || psFichaPadrao(psModel({}));
   var erros = psValida(f);
   if (erros.length) { alert('Não é possível gerar a proposta:\n- ' + erros.join('\n- ')); return Promise.resolve(false); }
   var loadDiv = document.createElement('div');
   loadDiv.id = 'pdf-loading';
   loadDiv.style.cssText = 'position:fixed;inset:0;background:rgba(15,16,21,0.95);z-index:3000;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:16px';
-  loadDiv.innerHTML = '<div style="width:48px;height:48px;border:3px solid rgba(255,255,255,0.1);border-top-color:#ea580c;border-radius:50%;animation:spin 0.8s linear infinite"></div><div style="font-family:Bai Jamjuree;font-size:14px;color:white">Gerando Proposta...</div><div style="font-size:12px;color:var(--gray2)">Aguarde alguns segundos</div>';
+  loadDiv.innerHTML = '<div style="width:48px;height:48px;border:3px solid rgba(255,255,255,0.1);border-top-color:#ea580c;border-radius:50%;animation:spin 0.8s linear infinite"></div><div style="font-family:Bai Jamjuree;font-size:14px;color:white">Gerando Proposta' + (modo === 'resumida' ? ' Resumida' : ' de Apresentação') + '...</div><div style="font-size:12px;color:var(--gray2)">Aguarde alguns segundos</div>';
   document.body.appendChild(loadDiv);
   if (!document.getElementById('spin-style')) { var st = document.createElement('style'); st.id = 'spin-style'; st.textContent = '@keyframes spin{to{transform:rotate(360deg)}}'; document.head.appendChild(st); }
   // html2canvas desenha em canvas do documento principal: a fonte do documento precisa existir tambem aqui (senao as larguras do texto divergem do layout)
@@ -551,12 +599,12 @@ function generatePropostaSiiga(opts) {
   var built = null;
   var fontsMain = ['400', '500', '600', '650', '700'].map(function(wt) { return document.fonts.load(wt + ' 20px "DM Sans"'); }).concat([document.fonts.load('italic 400 20px "DM Sans"')]);
   return Promise.all(fontsMain).then(function() { return psPreparaImagens(f); }).then(function(imgs) {
-    built = psBuildPages(f, imgs);
+    built = psBuildPages(f, imgs, modo);
     var titulo = 'Escopo de Redesenho SIIGA, ' + built.model.empresa;
     return new Promise(function(resolve, reject) {
       fr = document.createElement('iframe');
       fr.id = 'proposta-siiga-frame';
-      fr.style.cssText = 'position:fixed;left:-20000px;top:0;width:1920px;height:' + (1080 * PS_TOTAL) + 'px;border:0;visibility:hidden';
+      fr.style.cssText = 'position:fixed;left:-20000px;top:0;width:1920px;height:' + (1080 * built.pages.length) + 'px;border:0;visibility:hidden';
       fr.onload = function() { resolve(fr); };
       fr.onerror = reject;
       fr.srcdoc = psDocHtml(built.pages, titulo);
@@ -572,13 +620,13 @@ function generatePropostaSiiga(opts) {
     var JS = window.jspdf ? window.jspdf.jsPDF : window.jsPDF;
     var pdf = new JS({ orientation: 'landscape', unit: 'pt', format: [1440, 810], compress: true });
     var M = built.model;
-    pdf.setProperties({ title: 'Proposta SIIGA · ' + M.empresa, author: 'Agilean', subject: 'Escopo de Redesenho SIIGA · ' + M.empresa, keywords: 'SIIGA, proposta', creator: 'SIIGA Assessment' });
+    pdf.setProperties({ title: 'Proposta SIIGA' + (modo === 'resumida' ? ' (resumida)' : '') + ' · ' + M.empresa, author: 'Agilean', subject: 'Escopo de Redesenho SIIGA · ' + M.empresa, keywords: 'SIIGA, proposta', creator: 'SIIGA Assessment' });
     var els = Array.prototype.slice.call(fr.contentDocument.querySelectorAll('.page'));
     var idx = 0;
     return new Promise(function(resolve, reject) {
       function next() {
         if (idx >= els.length) { resolve(pdf); return; }
-        html2canvas(els[idx], { scale: 1.5, useCORS: true, allowTaint: true, backgroundColor: PS_CREME, logging: false, windowWidth: 1920, windowHeight: 1080 * PS_TOTAL }).then(function(canvas) {
+        html2canvas(els[idx], { scale: 1.5, useCORS: true, allowTaint: true, backgroundColor: PS_CREME, logging: false, windowWidth: 1920, windowHeight: 1080 * els.length }).then(function(canvas) {
           if (idx > 0) pdf.addPage([1440, 810], 'landscape');
           var png = canvas.toDataURL('image/png');
           if (window.__PS_PNGS) window.__PS_PNGS.push(png);   // gancho de teste: as mesmas imagens que vao para o PDF
@@ -592,13 +640,13 @@ function generatePropostaSiiga(opts) {
     var empresa = (built.model.empresa || 'cliente').replace(/[^a-zA-Z0-9]/g, '_');
     var data = (S.data || new Date().toISOString().split('T')[0]);
     window.__LAST_PROPOSTA_PDF_DATA = pdf.output('datauristring');
-    if (!opts.semSalvar) pdf.save('SIIGA_Proposta_' + empresa + '_' + data + '.pdf');
+    if (!opts.semSalvar) pdf.save('SIIGA_Proposta_' + empresa + (modo === 'resumida' ? '_RESUMIDA' : '_APRESENTACAO') + '_' + data + '.pdf');
     var textos = Array.prototype.map.call(fr.contentDocument.querySelectorAll('.page'), function(p) { return p.innerText; });
     window.__LAST_PROPOSTA_TEXT = textos;
     var achados = textos.join('\n').match(new RegExp(PS_TERMOS_PROIBIDOS.source, 'gi')) || [];
     window.__PS_TERMOS_ACHADOS = achados;
     cleanup();
-    if (typeof showToast === 'function') showToast(achados.length ? 'Proposta gerada. Atenção: o texto contém termos que o padrão evita (' + achados.slice(0, 3).join(', ') + '), provavelmente em uma fala do cliente. Revise.' : 'Proposta gerada com sucesso!', achados.length ? 'error' : undefined);
+    if (typeof showToast === 'function') showToast(achados.length ? 'Proposta gerada. Atenção: o texto contém termos que o padrão evita (' + achados.slice(0, 3).join(', ') + '), provavelmente em uma fala do cliente. Revise.' : (modo === 'resumida' ? 'Proposta Resumida gerada (para envio ao cliente).' : 'Proposta de Apresentação gerada (só para apresentar; não enviar).'), achados.length ? 'error' : undefined);
     return true;
   }).catch(function(err) {
     cleanup();
@@ -883,7 +931,7 @@ function openPropostaSiiga() {
     '<button id="pm-close" style="margin-left:auto;background:none;border:1px solid rgba(255,255,255,0.18);color:#94a3b8;border-radius:8px;padding:6px 10px;cursor:pointer">Fechar</button></div>' +
     '<div id="pm-body" style="padding:18px 22px;color:#e2e8f0;font-size:13px"></div>' +
     '<div id="pm-err" style="padding:0 22px 8px;font-size:12px" class="bad"></div>' +
-    '<div style="display:flex;gap:10px;justify-content:flex-end;padding:16px 22px;border-top:1px solid rgba(255,255,255,0.08)"><button id="pm-cancel" class="btn2" style="padding:10px 16px">Cancelar</button><button id="pm-gen" style="background:#ea580c;border:none;color:#fff;border-radius:9px;padding:10px 20px;font-family:Bai Jamjuree;font-weight:700;font-size:13px;cursor:pointer">📝 Gerar Proposta SIIGA</button></div></div>';
+    '<div style="display:flex;gap:10px;justify-content:flex-end;padding:16px 22px;border-top:1px solid rgba(255,255,255,0.08)"><button id="pm-cancel" class="btn2" style="padding:10px 16px">Cancelar</button><button id="pm-gen-res" title="Versão enxuta, para enviar ao cliente: mostra o que ele recebe e quanto ganha, sem a metodologia" style="background:#14161f;border:1.5px solid #ff5f1f;color:#ff5f1f;border-radius:9px;padding:10px 16px;font-family:Bai Jamjuree;font-weight:700;font-size:13px;cursor:pointer">📄 Gerar Proposta Resumida (envio)</button><button id="pm-gen" title="Versão completa, com a metodologia: só para apresentar ao vivo, nunca enviar" style="background:#14161f;border:1.5px solid #1B4F8A;color:#7fb0ff;border-radius:9px;padding:10px 16px;font-family:Bai Jamjuree;font-weight:700;font-size:13px;cursor:pointer">🖥️ Gerar Proposta de Apresentação</button></div></div>';
   document.body.appendChild(ov);
   var body = ov.querySelector('#pm-body');
   var $ = function(id) { return body.querySelector('#' + id); };
@@ -1176,7 +1224,10 @@ function openPropostaSiiga() {
   function close() { ov.remove(); }
   ov.querySelector('#pm-close').addEventListener('click', close);
   ov.querySelector('#pm-cancel').addEventListener('click', close);
-  ov.querySelector('#pm-gen').addEventListener('click', function() {
+  // dois botoes, como no diagnostico: Apresentacao (completa, so ao vivo) e Resumida (para enviar ao cliente)
+  ov.querySelector('#pm-gen').addEventListener('click', function() { gerar('apresentacao'); });
+  ov.querySelector('#pm-gen-res').addEventListener('click', function() { gerar('resumida'); });
+  function gerar(modo) {
     w.escopo.fase5Obras = w.escopo.fase5Obras || 0;
     var erros = psValida(w);
     var el = ov.querySelector('#pm-err');
@@ -1189,6 +1240,6 @@ function openPropostaSiiga() {
     try { localStorage.setItem('siiga_prop_contatos', JSON.stringify(ficha.contatos)); } catch (e) {}
     try { saveDraft(); } catch (e) {}         // caminho de salvamento ja existente (rascunho + sincronizacao do assessment)
     close();
-    generatePropostaSiiga({ ficha: ficha });
-  });
+    generatePropostaSiiga({ ficha: ficha, modo: modo });
+  }
 }
