@@ -1807,19 +1807,22 @@ function renderConfirmacao() {
   var li = function(o, n, alerta) {
     var cod = confEsc(o.code);
     return '<div class="conf-li" data-code="' + cod + '"><span class="nn">' + (n ? ('0' + n).slice(-2) : '—') + '</span>' +
-      '<span class="t">' + confEsc(ptTituloGap(o)) + (alerta ? '<span class="conf-tag conf-star">★ em alerta</span>' : (o.star ? '<span class="conf-tag conf-star">★</span>' : '')) +
+      '<span class="t">' + confEsc(ptTituloGap(o)) + (alerta ? '<span class="conf-tag conf-star">' + (o.star ? '★ ' : '') + 'em alerta</span>' : (o.star ? '<span class="conf-tag conf-star">★</span>' : '')) +
         (o.retirado ? '<span class="conf-tag conf-ret">Retirado das prioridades</span>' : '') + '</span>' +
       '<span>' + ptPilarGap(o, false) + '</span><span>' + confEsc(fonteLabel(o.fonte)) + '</span>' +
       '<button class="btn btn-s" data-acao="promover"' + (teto ? ' disabled title="Teto de 5 prioridades"' : '') + ' onclick="confAcao(this, confPromover)">Tornar prioridade</button></div>';
   };
   var demais = gapsNumerados(plan);
-  var alertasStar = plan.attention.filter(function(o){ return o.star; });
-  var lista = demais.map(function(o){ return li(o, o.n, false); }).join('') + alertasStar.map(function(o){ return li(o, 0, true); }).join('');
-  var cont = demais.length + ' pontos críticos · ' + plan.attention.length + ' pontos em alerta' +
-    (alertasStar.length ? ' (' + alertasStar.length + ' com ★ listado abaixo; os demais só contados)' : ' (nenhum com ★)');
+  var nCritDem = demais.filter(function(o){ return o.severity === 'critico'; }).length;
+  // few critical points: every alert point is already numbered in the list
+  var alertasStar = plan.listaAlertas ? [] : plan.attention.filter(function(o){ return o.star; });
+  var lista = demais.map(function(o){ return li(o, o.n, o.severity !== 'critico'); }).join('') + alertasStar.map(function(o){ return li(o, 0, true); }).join('');
+  var cont = nCritDem + ' pontos críticos · ' + plan.attention.length + ' pontos em alerta' +
+    (plan.listaAlertas ? (plan.attention.length ? ' (menos de ' + LIMITE_CRITICOS_ALERTA + ' críticos: alertas listados abaixo)' : '') :
+      (alertasStar.length ? ' (' + alertasStar.length + ' com ★ listado abaixo; os demais só contados)' : ' (nenhum com ★)'));
   document.getElementById('conf-body').innerHTML =
     '<div class="conf-sec">Prioridades <span>' + plan.anchors.length + ' de 5 · perda por mês da fonte de perda, em ' + prazo + ' meses de obra</span></div>' + cards +
-    '<div class="conf-sec">Demais pontos críticos <span>' + cont + '</span></div>' +
+    '<div class="conf-sec">' + (plan.listaAlertas && plan.attention.length ? 'Demais pontos críticos e em alerta' : 'Demais pontos críticos') + ' <span>' + cont + '</span></div>' +
     (teto ? '<div class="conf-teto">Teto de 5 prioridades atingido: tire uma das prioridades acima para promover outro ponto.</div>' : '') +
     '<div class="conf-lista">' + lista + '</div>';
 }
@@ -1989,95 +1992,102 @@ function renderNextSteps() {
     '</div>';
 }
 
+// Single source for the routine texts ("Situação observada" x "Entrega prevista") used by the
+// tool screen (renderRotinaComparativa) and by sheet 05 of the PDF (ptRotinas in relatorio-prancha.js).
+// Cases:
+//   Prevision + Sienge   — Prevision is natively integrated with Sienge; the gap is the missing
+//                          end-to-end flow (quality and labor).
+//   Prevision + other ERP — there is NO Prevision x ERP integration: rescheduling and measurement are
+//                          physical only and the ERP is updated by hand. Our delivery is the native
+//                          integration (ERPs in ERP_NATIVO) or a connector (ERP "outro").
+//   anything else        — default texts.
+// Quality, contracts and the dashboard delivery hold for every client (they describe the SIIGA flow).
+var ERP_NATIVO = { sienge:'Sienge', totvs:'TOTVS', informakon:'Informakon', mega:'Mega', uau:'UAU' };
+function rotinasPlano(f, mo) {
+  f = f || {};
+  var erpV = f.erp || '';
+  var usaPrevision = /prevision/i.test((f.planejamento || '') + ' ' + (f.medicao || ''));
+  var nativo = ERP_NATIVO[erpV];
+  var erpNome = nativo || (erpV === 'outro' ? ((f.erpOutro || '').trim() || 'ERP') : (erpV === 'nenhum' ? 'Não utiliza ERP' : ''));
+  var temErp = !!nativo || erpV === 'outro';
+  var caso = (usaPrevision && erpV === 'sienge') ? 'prevSienge' : ((usaPrevision && temErp) ? 'prevErp' : 'padrao');
+  var terc = mo === 'terceirizada', propria = mo === 'propria';
+  var sincroniza = terc ? 'orçamento e medição' : 'orçamento, medição e folha';
+  var f43 = getScoreByCode('f4', 'F4.3');
+
+  var R = {
+    planejamento: ['Alimentação manual, desconectada do orçamento e da EAP.',
+      'Linha de Balanço vinculada ao orçamento; reprogramação atualiza o físico-financeiro.'],
+    medicao: ['Sistemas desconectados; avanço apurado manualmente, sem rastreio diário.',
+      'Apontamento diário via app; lookahead de 4 semanas com remoção de restrições medida pelo IRR.'],
+    paineis: [{ 0:'Cada indicador em uma fonte diferente; sem visão simultânea de prazo, custo e qualidade.',
+        1:'Indicadores compilados manualmente antes de cada reunião.',
+        1.5:'Painel parcial com prazo e custo; qualidade e ritmo de produção fora do painel.',
+        3:'Painel integrado com prazo, ritmo, restrições, qualidade e custo.' }[f43] || 'Indicadores compilados manualmente antes de cada reunião.',
+      'Painel único, nativo e integrado entre as áreas: prazo, ritmo, restrições, qualidade e custo, sem BI ou planilha paralela.'],
+    qualidade: ['Retrabalhos identificados tarde; qualidade desconectada do planejamento e ' +
+        (terc ? 'da medição dos empreiteiros' : (propria ? 'do fechamento da folha de produção' : 'da medição e da folha')) +
+        '.',
+      'Fluxo único de planejamento, qualidade e ' +
+        (terc ? 'medição de contratos: a FVS aprovada libera o avanço e a medição.' :
+          (propria ? 'folha de produção: a FVS aprovada libera o avanço e o pagamento da produção.' :
+            'medição e folha: a FVS aprovada libera o avanço e o pagamento.'))],
+    contratos: ['Medição desvinculada do avanço físico e da qualidade; sem evidência objetiva, a liberação do pagamento vira negociação.',
+      'Medição gerada do avanço apontado e liberada só com a FVS aprovada.'],
+    folha: ['Fechamento manual e lento; produtividade por equipe sem rastreabilidade.',
+      'Fechamento de folha e produtividade por HH em horas' + (erpV === 'nenhum' ? '.' : ', integrado ao ERP.')],
+    erp: { nome: (erpV === 'outro' && !(f.erpOutro || '').trim()) ? '—' : (erpNome || '—'), sit: '', ent: '' }
+  };
+  if (nativo) {
+    R.erp.sit = 'ERP com integração nativa disponível, mas isolado do canteiro; dados só sobem no fechamento.';
+    R.erp.ent = 'Integração nativa com o ' + nativo + ': ' + sincroniza + ' sincronizados, sem digitação duplicada.';
+  } else if (erpV === 'outro') {
+    R.erp.sit = 'Sistema de gestão sem integração automática com o canteiro; dados lançados manualmente.';
+    R.erp.ent = 'Conector via API ou exportação estruturada sincroniza o sistema com a execução da obra.';
+  } else {
+    R.erp.sit = 'Sem sistema de gestão integrado; controle disperso em planilhas, sem rastreabilidade entre obras.';
+    R.erp.ent = 'Integração do orçamento e do fechamento ao SIIGA.';
+  }
+
+  if (caso === 'prevSienge') {
+    R.planejamento = ['Planejamento e medição conectados, sem integração com os fluxos de qualidade e mão de obra.',
+      'Planejamento, qualidade e mão de obra numa única plataforma integrada ao Sienge.'];
+    R.erp.sit = 'Sienge integrado ao planejamento, sem integração com os fluxos de qualidade e mão de obra.';
+    R.erp.ent = 'Integração do planejamento também com qualidade e mão de obra.';
+  } else if (caso === 'prevErp') {
+    var E = erpNome;
+    var viaConector = !nativo;
+    R.planejamento = ['Prevision sem integração nativa com o orçamento no ' + E + ': a reprogramação é só física e o ERP é atualizado manualmente.',
+      'Linha de Balanço vinculada ao orçamento do ' + E + (viaConector ? ' por conector' : '') + ': a reprogramação atualiza o físico-financeiro, sem lançamento manual.'];
+    R.medicao = ['O avanço é apontado no app do Prevision, mas a medição é só física, sem vínculo com o orçamento no ' + E + '. O físico-financeiro é atualizado manualmente no ERP.',
+      'Apontamento diário via app com reflexo físico-financeiro no ' + E + (viaConector ? ', por conector.' : '.')];
+    if (f43 !== 0) R.paineis[0] = 'Painel montado em BI ou Excel paralelo, alimentado por várias fontes e sujeito a erro humano.';
+    R.erp.sit = 'Sem integração entre o Prevision e o ' + E + ': avanço e medição são lançados manualmente no ERP.';
+    R.erp.ent = viaConector ?
+      'Conector via API sincroniza ' + sincroniza + ' do ' + E + ' com o avanço da obra, sem digitação duplicada.' :
+      'Integração nativa com o ' + E + ': ' + sincroniza + ' sincronizados com o avanço da obra, sem digitação duplicada.';
+  }
+  R.caso = caso;
+  return R;
+}
+
 function renderRotinaComparativa() {
   var tbody = document.getElementById('rotina-comparativa-body');
   if (!tbody) return;
 
   var f = S.ferramentas || {};
   var naoInformado = 'Não informado no diagnóstico';
-
-  // Linha "ERP / Sistema de Gestão": texto de Gargalo/Potencial muda conforme
-  // o ERP informado em B0.6 (q.fields, key='erp') pertencer ou não à lista de
-  // ERPs com integração nativa Agilean (mesma lista das logos exibidas na
-  // última página do relatório — Sienge/TOTVS/Informakon/Mega/UAU).
-  var ERP_INTEGRADO_LABELS = { sienge:'Sienge', totvs:'TOTVS', informakon:'Informakon', mega:'Mega', uau:'UAU' };
-  var erpVal = f.erp || '';
-  var erpIntegradoLabel = ERP_INTEGRADO_LABELS[erpVal];
-  var erpFerramentaLabel, erpGargalo, erpPotencial;
-  if (erpIntegradoLabel) {
-    erpFerramentaLabel = erpIntegradoLabel;
-    erpGargalo = 'ERP tem integração nativa disponível, mas hoje funciona isolado do canteiro. Dados só sobem no fechamento.';
-    erpPotencial = 'Integração nativa Agilean com ' + erpIntegradoLabel + ': orçamento, ' + porModeloMO('medição', 'folha', 'medição e folha') + ' sincronizados automaticamente, sem digitação duplicada.';
-  } else if (erpVal === 'outro') {
-    erpFerramentaLabel = (f.erpOutro && f.erpOutro.trim()) ? f.erpOutro.trim() : naoInformado;
-    erpGargalo = 'Sistema de gestão sem integração automática com o canteiro. Dados são lançados manualmente.';
-    erpPotencial = 'Conector via API ou exportação estruturada sincroniza o sistema com a execução da obra, sem digitação manual.';
-  } else if (erpVal === 'nenhum') {
-    erpFerramentaLabel = 'Nenhum';
-    erpGargalo = 'Sem sistema de gestão integrado. Controle disperso em planilhas soltas, sem rastreabilidade entre obras.';
-    erpPotencial = 'SIIGA centraliza orçamento, execução e fechamento num único fluxo, funcionando como hub de gestão operacional.';
-  } else {
-    erpFerramentaLabel = naoInformado;
-    erpGargalo = 'Sem sistema de gestão integrado. Controle disperso em planilhas soltas, sem rastreabilidade entre obras.';
-    erpPotencial = 'SIIGA centraliza orçamento, execução e fechamento num único fluxo, funcionando como hub de gestão operacional.';
-  }
-
-  // Caso especial Prevision + Sienge: Prevision (ferramenta de planejamento,
-  // concorrente da Agilean) já é integrado nativamente ao Sienge — então o
-  // gap de "planejamento desconectado do orçamento" não existe nesse caso.
-  // O gap real passa a ser a falta de fluxo ponta a ponta: só o Agilean reúne
-  // Planejamento + Qualidade + Mão de obra numa única plataforma; Prevision
-  // cobre só o planejamento. Detecção por texto livre (campo de planejamento
-  // não é dropdown) — verifica se "prevision" aparece no que foi digitado.
-  // Mesmo texto é usado nas duas linhas afetadas (Planejamento e ERP) — o gap
-  // é o mesmo (falta de fluxo ponta a ponta), só visto de ângulos diferentes.
-  var isPrevisionSienge = /prevision/i.test(f.planejamento || '') && erpVal === 'sienge';
-  var planejamentoGargalo = 'Alimentação manual, desconectada do orçamento e da EAP';
-  var planejamentoPotencial = 'Linha de Balanço dinâmica com Copilotos de IA ajustando prazos e orçamento em minutos.';
-  if (isPrevisionSienge) {
-    planejamentoGargalo = 'Planejamento e Medição estão conectados, mas não há a integração nativa com os demais fluxos: Qualidade e Mão de Obra.';
-    planejamentoPotencial = 'Agilean reúne planejamento, qualidade e mão de obra numa única plataforma integrada ao Sienge, fechando o fluxo ponta a ponta que o Prevision não cobre.';
-    erpGargalo = 'Sienge está integrado com o Prevision, mas falta integrar os fluxos de Qualidade e Gestão da Mão de Obra ao planejamento e controle.';
-    erpPotencial = 'Integração nativa do planejamento também com Qualidade e Mão de Obra, fechando o que hoje fica fora do escopo Prevision-Sienge.';
-  }
+  var R = rotinasPlano(f, S.modeloMO);
+  var erpFerramentaLabel = (R.erp.nome && R.erp.nome !== '—') ? R.erp.nome : naoInformado;
 
   var rows = [
-    {
-      rotina: 'Planejamento & Reprogramação',
-      ferramenta: f.planejamento,
-      gargalo: planejamentoGargalo,
-      siiga: planejamentoPotencial
-    },
-    {
-      rotina: 'Medição de Avanço Físico',
-      ferramenta: f.medicao,
-      gargalo: 'Sistemas desconectados — avanço apurado manualmente, sem rastreio diário',
-      siiga: 'Apontamento diário via app; lookahead de 4 semanas com IRR zerando restrições antes do atraso.'
-    },
-    {
-      rotina: 'Qualidade (FVS)',
-      ferramenta: f.qualidade,
-      gargalo: 'Retrabalhos identificados tarde; qualidade tratada como auditoria separada do pagamento',
-      siiga: 'FVS de qualidade vinculada à liberação de medição — nenhum retrabalho pago sem evidência.'
-    },
-    {
-      rotina: 'Controle de Contratos / Empreiteiros',
-      ferramenta: f.contratos,
-      gargalo: 'Negociação de medição desgastante; sem evidência objetiva para liberar pagamento',
-      siiga: 'Medição por evidência auditável; fim da negociação subjetiva com empreiteiros.'
-    },
-    {
-      rotina: 'Folha de Produção / Fechamento de MO',
-      ferramenta: f.folha,
-      gargalo: 'Fechamento manual e lento; produtividade por equipe sem rastreabilidade',
-      siiga: 'Fechamento de folha e produtividade por HH em horas, com integração nativa ao ERP.'
-    },
-    {
-      rotina: 'ERP / Sistema de Gestão',
-      ferramenta: erpFerramentaLabel,
-      gargalo: erpGargalo,
-      siiga: erpPotencial
-    }
+    { rotina: 'Planejamento & Reprogramação', ferramenta: f.planejamento, gargalo: R.planejamento[0], siiga: R.planejamento[1] },
+    { rotina: 'Medição de Avanço Físico', ferramenta: f.medicao, gargalo: R.medicao[0], siiga: R.medicao[1] },
+    { rotina: 'Painéis de indicadores', ferramenta: '—', gargalo: R.paineis[0], siiga: R.paineis[1] },
+    { rotina: 'Qualidade (FVS)', ferramenta: f.qualidade, gargalo: R.qualidade[0], siiga: R.qualidade[1] },
+    { rotina: 'Controle de Contratos / Empreiteiros', ferramenta: f.contratos, gargalo: R.contratos[0], siiga: R.contratos[1] },
+    { rotina: 'Folha de Produção / Fechamento de MO', ferramenta: f.folha, gargalo: R.folha[0], siiga: R.folha[1] },
+    { rotina: 'ERP / Sistema de Gestão', ferramenta: erpFerramentaLabel, gargalo: R.erp.sit, siiga: R.erp.ent }
   ];
   // Same Phase III routines as the PDF: payroll only with own labor, contractors only with outsourced labor
   var fr3 = ptFrentesIII(S.modeloMO).map(function(fr){ return fr.nome; });
@@ -2497,14 +2507,17 @@ function renderGapsIdentificados(plan) {
         return g + '<tr><td style="color:var(--rep-text-mut, #999)">'+String(r.n).padStart(2,'0')+'</td>' +
           '<td><strong>'+r.gap+'</strong></td>' +
           '<td style="color:var(--rep-text-mut, #999)">'+(pilarNumDoGap(r) ? 'P'+pilarNumDoGap(r) : (pil[r.phase]||r.phase))+'</td>' +
-          '<td style="font-size:11px">'+(r.score === 0 ? 'Sem prática' : 'Sem controle')+'</td>' +
+          '<td style="font-size:11px">'+(r.score === 0 ? 'Sem prática' : (r.severity === 'critico' ? 'Sem controle' : 'Em alerta'))+'</td>' +
           '<td style="font-size:11px;white-space:nowrap">'+faseCurtaDoGap(r.code)+'</td></tr>';
       }).join('') : '<tr><td colspan="5" style="color:var(--rep-text-mut, #999)">Nenhum outro ponto crítico além das prioridades.</td></tr>';
+      var nAlertaLista = lista.filter(function(r){ return r.severity !== 'critico'; }).length;
+      var nCritLista = lista.length - nAlertaLista;
+      if(plan.listaAlertas) nAlerta = 0; // listed in the table
       var alertaTxt = nAlerta ? '<p style="font-size:12px;color:#666;margin-top:10px">' + (nAlerta === 1 ? 'Outro ponto está em alerta' : 'Outros ' + nAlerta + ' pontos estão em alerta') +
         ': a prática existe, mas é informal. ' + (nAlerta === 1 ? 'Ele entra' : 'Eles entram') + ' no plano de implantação.</p>' : '';
       oppTableCard.innerHTML = '<div class="rep-sec-title"><span class="rep-sec-num">03</span>Pontos Críticos Identificados</div>' +
-        '<p style="font-size:12px;color:#666;margin-bottom:10px">Demais pontos críticos (nota 0 ou 1), por fonte de perda. São referência para a equipe e não precisam ser comentados na reunião; o foco são as prioridades do topo.</p>' +
-        '<div style="font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:0.08em;color:#999;margin-bottom:8px">Por fonte de perda · '+lista.length+(lista.length === 1 ? ' ponto crítico' : ' pontos críticos')+'</div>' +
+        '<p style="font-size:12px;color:#666;margin-bottom:10px">' + (nAlertaLista ? 'Demais pontos críticos (nota 0 ou 1) e pontos em alerta (prática existe, mas informal), por fonte de perda.' : 'Demais pontos críticos (nota 0 ou 1), por fonte de perda.') + ' São referência para a equipe e não precisam ser comentados na reunião; o foco são as prioridades do topo.</p>' +
+        '<div style="font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:0.08em;color:#999;margin-bottom:8px">Por fonte de perda · '+nCritLista+(nCritLista === 1 ? ' ponto crítico' : ' pontos críticos')+(nAlertaLista ? ' e '+nAlertaLista+' em alerta' : '')+'</div>' +
         '<table class="opp-table" id="opp-table-el"><thead><tr><th>#</th><th>Ponto Crítico</th><th>Pilar</th><th>Situação</th><th>Fase</th></tr></thead><tbody id="opp-body">'+rows+'</tbody></table>' + alertaTxt;
     }
   }
@@ -3253,6 +3266,10 @@ function answerLabelFor(bk, code, score) {
 //               atual (ordenarGapsPorFaseEFonte()).
 //               (o.prioridade é um campo interno e não é exibido.)
 //   attention — notas 1,5 (prática existe, mas informal).
+// Poucos críticos (LIMITE_CRITICOS_ALERTA): com menos de 5 pontos críticos (nota 0/1, fora os
+// retirados), uma fonte de perda sem ponto crítico pode ter a vaga financeira ocupada pelo ponto em
+// alerta (1,5) daquela fonte, e os demais alertas passam a ser listados (plan.listaAlertas) junto
+// com os demais críticos, na tabela de Gaps e na Folha 04 do relatório.
 // Ajustes do vendedor (S.prioAjustes, vazio nos diagnósticos antigos):
 //   travados  — [{code, tipo:'fin'|'extra'}]: fixos como prioridade, nunca substituídos.
 //               'fin' cobre a vaga financeira da sua fonte; 'extra' ocupa as vagas 4 e 5.
@@ -3284,6 +3301,8 @@ function getGapPlan(roi) {
   var top3 = fontesOrd.slice(0, 3);
   var byPick = function(a,b){ return (b.star - a.star) || (a.score - b.score) || (a.order - b.order); };
   var crit = opps.filter(function(o){ return o.severity === 'critico'; });
+  var alertas = opps.filter(function(o){ return o.severity === 'oportunidade'; });
+  var listaAlertas = crit.filter(function(o){ return !o.retirado; }).length < LIMITE_CRITICOS_ALERTA;
   var byCode = function(code){ return opps.filter(function(o){ return o.code === code; })[0]; };
   var trav = function(tipo){
     return travados.filter(function(t){ return t.tipo === tipo; })
@@ -3299,7 +3318,10 @@ function getGapPlan(roi) {
   opps.forEach(function(o){ if(o.retirado) fontesRetiradas[o.fonte] = true; });
   fontesOrd.forEach(function(f) {
     if(fin.length >= 3 || coberta[f] || fontesRetiradas[f]) return;
-    var c = crit.filter(function(o){ return o.fonte === f && !o.retirado && travCodes.indexOf(o.code) < 0; }).sort(byPick)[0];
+    var livre = function(o){ return o.fonte === f && !o.retirado && travCodes.indexOf(o.code) < 0; };
+    var c = crit.filter(livre).sort(byPick)[0];
+    // few critical points: the alert point of this source takes the financial slot
+    if(!c && listaAlertas) c = alertas.filter(livre).sort(byPick)[0];
     if(c) { fin.push(c); coberta[f] = true; }
   });
   // 3) extras: promovidos (travados 'extra') e depois as ★ (crítico ou alerta), até 5 no total
@@ -3328,7 +3350,7 @@ function getGapPlan(roi) {
   var rest = ordenarGapsPorFaseEFonte(crit.filter(function(o){ return anchors.indexOf(o) < 0; }), fontesOrd);
   var attention = opps.filter(function(o){ return o.severity === 'oportunidade' && anchors.indexOf(o) < 0; })
     .sort(function(a,b){ return a.order - b.order; });
-  return { all: opps, anchors: anchors, rest: rest, attention: attention, top3: top3, base: base, fontesOrd: fontesOrd };
+  return { all: opps, anchors: anchors, rest: rest, attention: attention, top3: top3, base: base, fontesOrd: fontesOrd, listaAlertas: listaAlertas };
 }
 
 // Implementation Phase per question code (I = routines 1, 2 + Pilar 4;
@@ -3348,13 +3370,19 @@ var PT_FASE_CURTO = { I:'I · Planejamento e canteiro', II:'II · ERP e qualidad
 function faseCurtaDoGap(code) { return PT_FASE_CURTO[PT_FASE[code]] || '—'; }
 // Single numbering/ordering source for the Gaps table (tool) and section 04 (report)
 // ordered by ordenarGapsPorFaseEFonte, numbered from anchors.length + 1.
-// Only the remaining critical points (score 0 or 1): points in alert (1.5) are only counted.
-// Order: loss source by fontesOrd (most expensive first), then phase I, II, III, then current order.
+// The remaining critical points (score 0 or 1); with few critical points (plan.listaAlertas) the
+// points in alert (1.5) are listed too, after the critical ones of the same source and phase.
+// Otherwise points in alert are only counted.
+// Order: loss source by fontesOrd (most expensive first), then phase I, II, III, then critical before
+// alert, then current order.
+var LIMITE_CRITICOS_ALERTA = 5;
 function gapsNumerados(plan) {
   var fIdx = function(o){ var i = plan.fontesOrd.indexOf(o.fonte); return i < 0 ? plan.fontesOrd.length : i; };
   var fzIdx = function(o){ var i = ['I','II','III'].indexOf(PT_FASE[o.code]); return i < 0 ? 3 : i; };
-  var list = plan.rest.map(function(o, i){ return { o: o, i: i }; })
-    .sort(function(a, b){ return (fIdx(a.o) - fIdx(b.o)) || (fzIdx(a.o) - fzIdx(b.o)) || (a.i - b.i); })
+  var aIdx = function(o){ return o.severity === 'critico' ? 0 : 1; };
+  var base = plan.listaAlertas ? plan.rest.concat(plan.attention) : plan.rest;
+  var list = base.map(function(o, i){ return { o: o, i: i }; })
+    .sort(function(a, b){ return (fIdx(a.o) - fIdx(b.o)) || (fzIdx(a.o) - fzIdx(b.o)) || (aIdx(a.o) - aIdx(b.o)) || (a.i - b.i); })
     .map(function(k){ return k.o; });
   list.forEach(function(o, i){ o.n = plan.anchors.length + i + 1; });
   return list;

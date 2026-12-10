@@ -253,16 +253,17 @@ function ptModel(mode) {
   var nCrit = criticos.length;
   // Source only when the engine computes it (o.fonte); otherwise a dash, never invented.
   // Remaining critical points (score 0 or 1) only, grouped by loss source; same rule as the tool's
-  // Gaps table (gapsNumerados in script.js). Points in alert (score 1.5) are only counted.
+  // Gaps table (gapsNumerados in script.js). Points in alert (score 1.5) are only counted, except
+  // with few critical points (plan.listaAlertas), when they are listed in the same table.
   var demais = gapsNumerados(plan).map(function(o) {
-      return { code:o.code, titulo:titulo(o), pilar:pilarLbl(o, false), fonteKey:o.fonte,
+      return { code:o.code, titulo:titulo(o), pilar:pilarLbl(o, false), fonteKey:o.fonte, alerta:o.severity !== 'critico',
         fonte:(o.fonte && fontes[o.fonte]) || { label:'—' }, fase:PT_FASE[o.code] || '', faseCurta:faseCurtaDoGap(o.code) };
     });
   demais.forEach(function(d, i){ d.n = nCrit + i + 1; d.grpFirst = !i || demais[i - 1].fonteKey !== d.fonteKey; });
   var nGrp = {};
   demais.forEach(function(d){ nGrp[d.fonteKey] = (nGrp[d.fonteKey] || 0) + 1; });
   var alertaFase = {};
-  plan.attention.forEach(function(o){ var fz = PT_FASE[o.code] || ''; alertaFase[fz] = (alertaFase[fz] || 0) + 1; });
+  if (!plan.listaAlertas) plan.attention.forEach(function(o){ var fz = PT_FASE[o.code] || ''; alertaFase[fz] = (alertaFase[fz] || 0) + 1; });
   var critFonteKeys = Object.keys(fonteVista);
   var critPerda = critFonteKeys.reduce(function(a, k){ return a + fontes[k].perda; }, 0);
   var critMes = critPerda / prazo;
@@ -283,8 +284,11 @@ function ptModel(mode) {
     score:score, pilares:pilares, worst:worst, roi:roi, plan:plan, fontes:fontes,
     reuniao2:S.reuniao2 || { data:'', hora:'', participantes:[] },
     criticos:criticos, demais:demais, totalAvaliados:plan.all.length, nGrp:nGrp,
-    nCritTot:criticos.filter(function(c){ return !c.alerta; }).length + demais.length, nAlerta:plan.attention.length, alertaFase:alertaFase,
+    nCritTot:criticos.filter(function(c){ return !c.alerta; }).length + demais.filter(function(d){ return !d.alerta; }).length,
+    nAlerta:plan.listaAlertas ? 0 : plan.attention.length, alertaFase:alertaFase,
+    nAlertaLista:demais.filter(function(d){ return d.alerta; }).length,
     nPrioAlerta:criticos.filter(function(c){ return c.alerta; }).length,
+    nPrioAlertaSemDor:criticos.filter(function(c){ return c.alerta && !c.star; }).length,
     critPerda:critPerda, critMes:critMes, critCapMes:critCapMes, mapaMes:roi.totalBase / prazo,
     cons:cons, pleno:pleno, pess:pess, perdaMes:comp(pleno), ganhoMes:comp(cons), ganhoPess:comp(pess),
     folha:folhaPropria(), horasInf:cons.operacional.horasInformadas, horasPot:cons.operacional.potPleno,
@@ -360,7 +364,7 @@ function ptSecResumo(M) {
       '</div></div></div>';
   var blocks = [{ sec:'01', html:b1 }];
   if (nC) {
-    blocks.push({ sec:'01', html:'<div class="row sec"><div><div class="lbl rule">Prioridades</div><div class="note" style="margin-top:1.5mm">' + (nC - M.nPrioAlerta) + ' de ' + M.nCritTot + ' pontos críticos' + (M.nPrioAlerta ? '; ' + M.nPrioAlerta + (M.nPrioAlerta === 1 ? ' ponto em alerta com dor declarada' : ' pontos em alerta com dor declarada') : '') + '</div></div><div>' +
+    blocks.push({ sec:'01', html:'<div class="row sec"><div><div class="lbl rule">Prioridades</div><div class="note" style="margin-top:1.5mm">' + (nC - M.nPrioAlerta) + ' de ' + M.nCritTot + ' pontos críticos' + (M.nPrioAlerta ? '; ' + M.nPrioAlerta + (M.nPrioAlerta === 1 ? ' ponto em alerta' : ' pontos em alerta') + (M.nPrioAlertaSemDor ? '' : ' com dor declarada') : '') + '</div></div><div>' +
       '<table><thead><tr><th style="width:5mm">#</th><th>Prioridade</th><th style="width:15mm">Pilar</th><th style="width:27mm">Fase de Implementação</th><th class="n wrap" style="width:24mm">Perda por mês sem tratamento</th><th class="n wrap" style="width:19mm">Ganho por mês</th></tr></thead>' +
       '<tbody>' + crit + '<tr class="tot"><td></td><td>Total ' + (nC === 1 ? 'da prioridade' : 'das ' + nC + ' prioridades') + '</td><td></td><td></td><td class="n"><span class="perda">' + ptMil(M.critMes, 1) + '</span></td><td class="n"><span class="ganho">' + ptMil(M.critCapMes, 1) + '</span></td></tr></tbody></table></div></div>' });
   }
@@ -424,7 +428,7 @@ function ptSecCriticos(M) {
     var f = c.fonte;
     var html = '<div class="pc row"' + (i === 0 ? ' style="margin-top:4mm"' : '') + '>' +
       '<div><div class="lbl">Prioridade ' + c.n + '</div><div class="note" style="margin-top:1mm">' + c.pilar + (c.fase ? '<br>Fase de Implementação ' + c.fase : '') + '</div>' +
-        (c.star ? '<div class="note" style="margin-top:1mm">' + (c.alerta ? 'Em alerta · dor declarada pelo cliente' : 'Dor declarada pelo cliente') + '</div>' : '') + '</div>' +
+        ((c.star || c.alerta) ? '<div class="note" style="margin-top:1mm">' + (c.alerta ? (c.star ? 'Em alerta · dor declarada pelo cliente' : 'Em alerta · prática existe, mas informal') : 'Dor declarada pelo cliente') + '</div>' : '') + '</div>' +
       '<div><div class="tt">' + c.titulo + '</div><div class="in"><div>' +
         '<div class="kv"><span class="lbl">Situação registrada</span><div class="txt">' + ptEsc(c.situacao) + '</div>' + (c.frase ? '<span class="q" style="margin-bottom:1.6mm">“' + ptEsc(c.frase) + '”</span>' : '') + '</div>' +
         '<div class="kv"><span class="lbl">Consequência</span><div class="txt">' + ptEsc(c.conseq) + '</div></div>' +
@@ -449,9 +453,10 @@ function ptAlertaTxt(M) {
     ': a prática existe, mas é informal. ' + (n === 1 ? 'Ele entra' : 'Eles entram') + ' no plano de implantação.';
 }
 function ptSecDemais(M) {
-  var tot = M.demais.length, alerta = ptAlertaTxt(M);
+  var tot = M.demais.length, alerta = ptAlertaTxt(M), nA = M.nAlertaLista || 0, nCr = tot - nA;
   if (!tot && !alerta) return [];
-  var head = ptSec('04', 'Demais pontos críticos', true);
+  var head = ptSec('04', nA ? 'Demais pontos críticos e em alerta' : 'Demais pontos críticos', true);
+  if (nA) alerta = 'Pontos em alerta: a prática existe, mas é informal. Com poucos pontos críticos, eles são listados aqui e entram no plano de implantação.';
   var nota = alerta ? '<p class="note" style="margin-top:3mm">' + alerta + '</p>' : '';
   if (!tot) return [{ sec:'04', html:head + nota }];
   var prioDa = {};
@@ -466,9 +471,9 @@ function ptSecDemais(M) {
           '<div class="gsub">' + (f.mes != null ? ptMil(f.mes, 1) + ' por mês sem tratamento · ' : '') + nG + (nG === 1 ? ' ponto' : ' pontos') +
           (pr ? ' · mesma fonte da ' + ptPrioLista(pr) : '') + '</div></td></tr>';
       }
-      return g + '<tr><td>' + ptPad(d.n) + '</td><td class="b6">' + d.titulo + '</td><td>' + d.pilar + '</td><td style="white-space:nowrap">' + d.faseCurta + '</td></tr>';
+      return g + '<tr><td>' + ptPad(d.n) + '</td><td class="b6">' + d.titulo + (d.alerta ? ' <span class="note" style="font-weight:400">· em alerta</span>' : '') + '</td><td>' + d.pilar + '</td><td style="white-space:nowrap">' + d.faseCurta + '</td></tr>';
     }).join('');
-    return '<div style="margin-top:5mm">' + (first ? '<div class="lbl" style="margin-bottom:2mm">Por fonte de perda · ' + tot + (tot === 1 ? ' ponto crítico' : ' pontos críticos') + '</div>' : '') +
+    return '<div style="margin-top:5mm">' + (first ? '<div class="lbl" style="margin-bottom:2mm">Por fonte de perda · ' + (nCr ? nCr + (nCr === 1 ? ' ponto crítico' : ' pontos críticos') + (nA ? ' e ' : '') : '') + (nA ? nA + (nA === 1 ? ' ponto em alerta' : ' pontos em alerta') : '') + '</div>' : '') +
       '<table><thead><tr><th style="width:7mm">#</th><th>Ponto</th><th style="width:10mm">Pilar</th><th style="width:36.8mm">Fase</th></tr></thead><tbody>' + tr + '</tbody></table>' + (last ? nota : '') + '</div>';
   }});
   return blocks;
@@ -477,44 +482,16 @@ function ptSecDemais(M) {
 function ptFerrLabel(v) { v = (v || '').trim(); return v ? ptEsc(v) : '—'; }
 function ptRotinas(M) {
   var f = M.ferr || {};
-  var ERP = { sienge:'Sienge', totvs:'TOTVS', informakon:'Informakon', mega:'Mega', uau:'UAU' };
-  var erpV = f.erp || '', erpNome, erpSit, erpEnt;
-  if (ERP[erpV]) {
-    erpNome = ERP[erpV];
-    erpSit = 'ERP com integração nativa disponível, mas isolado do canteiro; dados só sobem no fechamento.';
-    erpEnt = 'Integração nativa com o ' + ERP[erpV] + ': ' + (M.mo === 'terceirizada' ? 'orçamento e medição' : 'orçamento, medição e folha') + ' sincronizados, sem digitação duplicada.';
-  } else if (erpV === 'outro') {
-    erpNome = (f.erpOutro || '').trim() || '—';
-    erpSit = 'Sistema de gestão sem integração automática com o canteiro; dados lançados manualmente.';
-    erpEnt = 'Conector via API ou exportação estruturada sincroniza o sistema com a execução da obra.';
-  } else {
-    erpNome = erpV === 'nenhum' ? 'Não utiliza ERP' : '—';
-    erpSit = 'Sem sistema de gestão integrado; controle disperso em planilhas, sem rastreabilidade entre obras.';
-    erpEnt = 'Integração do orçamento e do fechamento ao SIIGA.';
-  }
-  var planSit = 'Alimentação manual, desconectada do orçamento e da EAP.';
-  var planEnt = 'Linha de Balanço vinculada ao orçamento; reprogramação atualiza o físico-financeiro.';
-  if (/prevision/i.test(f.planejamento || '') && erpV === 'sienge') {
-    planSit = 'Planejamento e medição conectados, sem integração com os fluxos de qualidade e mão de obra.';
-    planEnt = 'Planejamento, qualidade e mão de obra numa única plataforma integrada ao Sienge.';
-    erpSit = 'Sienge integrado ao planejamento, sem integração com os fluxos de qualidade e mão de obra.';
-    erpEnt = 'Integração do planejamento também com qualidade e mão de obra.';
-  }
-  var f43 = getScoreByCode('f4', 'F4.3');
-  var p4Sit = { 0:'Cada indicador em uma fonte diferente; sem visão simultânea de prazo, custo e qualidade.',
-    1:'Indicadores compilados manualmente antes de cada reunião.',
-    1.5:'Painel parcial com prazo e custo; qualidade e ritmo de produção fora do painel.',
-    3:'Painel integrado com prazo, ritmo, restrições, qualidade e custo.' }[f43] || 'Indicadores compilados manualmente antes de cada reunião.';
-  var semErp = (erpV === 'nenhum');
+  var R = rotinasPlano(f, M.mo);  // single source shared with the tool screen (script.js)
   // Phase III: one routine per front of the labor model (no payroll row without own labor)
-  var rotIII = { 'Controle de Empreiteiros':['Controle de Contratos / Empreiteiros', ptFerrLabel(f.contratos), 'Negociação de medição desgastante; sem evidência objetiva para liberar pagamento.', 'Medição de empreiteiros baseada em avanço apontado e FVS aprovada.'],
-    'Folha de Produção':['Folha de Produção / Fechamento de MO', ptFerrLabel(f.folha), 'Fechamento manual e lento; produtividade por equipe sem rastreabilidade.', 'Fechamento de folha e produtividade por HH em horas' + (semErp ? '.' : ', integrado ao ERP.')] };
+  var rotIII = { 'Controle de Empreiteiros':['Controle de Contratos / Empreiteiros', ptFerrLabel(f.contratos), R.contratos[0], R.contratos[1]],
+    'Folha de Produção':['Folha de Produção / Fechamento de MO', ptFerrLabel(f.folha), R.folha[0], R.folha[1]] };
   return {
-    I:[['Planejamento & Reprogramação', ptFerrLabel(f.planejamento), planSit, planEnt],
-       ['Medição de Avanço Físico', ptFerrLabel(f.medicao), 'Sistemas desconectados; avanço apurado manualmente, sem rastreio diário.', 'Apontamento diário via app; lookahead de 4 semanas com remoção de restrições medida pelo IRR.'],
-       ['Painéis de indicadores', '—', p4Sit, 'Painéis de indicadores e reunião executiva com dados consolidados.']],
-    II:[['Qualidade (FVS)', ptFerrLabel(f.qualidade), 'Retrabalhos identificados tarde; qualidade tratada como auditoria separada do pagamento.', 'FVS digital vinculada ao avanço físico.'],
-        ['ERP / Sistema de Gestão', ptEsc(erpNome), erpSit, erpEnt]],
+    I:[['Planejamento & Reprogramação', ptFerrLabel(f.planejamento), R.planejamento[0], R.planejamento[1]],
+       ['Medição de Avanço Físico', ptFerrLabel(f.medicao), R.medicao[0], R.medicao[1]],
+       ['Painéis de indicadores', '—', R.paineis[0], R.paineis[1]]],
+    II:[['Qualidade (FVS)', ptFerrLabel(f.qualidade), R.qualidade[0], R.qualidade[1]],
+        ['ERP / Sistema de Gestão', ptEsc(R.erp.nome), R.erp.sit, R.erp.ent]],
     III:ptFrentesIII(M.mo).map(function(fr){ return rotIII[fr.nome]; })
   };
 }
@@ -558,7 +535,8 @@ function ptResolve(M, faseId) {
   var parts = [];
   var na = (M.alertaFase || {})[faseId] || 0;
   if (cr.length) parts.push((cr.length === 1 ? 'prioridade ' : 'prioridades ') + ptLista(cr));
-  if (dm.length) parts.push((dm.length === 1 ? 'ponto crítico ' : 'pontos críticos ') + ptLista(dm));
+  var dmA = M.demais.filter(function(d){ return d.fase === faseId && d.alerta; }).length;
+  if (dm.length) parts.push((dm.length === 1 ? (dmA ? 'ponto ' : 'ponto crítico ') : (dmA ? 'pontos ' : 'pontos críticos ')) + ptLista(dm));
   if (na) parts.push(na + (na === 1 ? ' ponto em alerta' : ' pontos em alerta'));
   return parts.length ? 'Resolve: ' + parts.join('; ') + '.' : '';
 }
@@ -690,6 +668,12 @@ function ptSecAnexo(M) {
 }
 
 // Section meta: running-header title, page density class, page break rule.
+// Section meta (running head, TOC); section 04 says "e em alerta" when the alert points are listed
+function ptSecMeta(M, sec) {
+  var m = (M.secoes || PT_SECOES)[sec];
+  if (sec === '04' && !M.secoes && M.nAlertaLista) m = Object.assign({}, m, { run:'Demais pontos críticos e em alerta', toc:'Demais pontos críticos e em alerta' });
+  return m;
+}
 var PT_SECOES = {
   '01':{ run:'Resumo executivo', toc:'Resumo executivo', cls:'tight dense' },
   '02':{ run:'Perda e ganho mensal', toc:'Perda e ganho mensal', cls:'' },
@@ -708,7 +692,7 @@ function ptPaginate(root, M, blocks) {
   var MM = 96 / 25.4;
   var minGap = 10 * MM; // keep at least 10 mm above the stamp
   function newPage(sec, cont) {
-    var meta = (M.secoes || PT_SECOES)[sec];
+    var meta = ptSecMeta(M, sec);
     var pg = document.createElement('div');
     pg.className = 'page ' + (meta.cls || '');
     pg.innerHTML = '<div class="run"><span><b>' + (M.docRun || 'Diagnóstico SIIGA') + '</b> · ' + ptEsc(M.empresa) + '</span><span>' + sec + ' ' + meta.run + '</span></div>' +
@@ -736,7 +720,7 @@ function ptPaginate(root, M, blocks) {
   }
   function remove(nodes) { nodes.forEach(function(n){ if (n.parentNode) n.parentNode.removeChild(n); }); }
   blocks.forEach(function(b) {
-    var meta = (M.secoes || PT_SECOES)[b.sec];
+    var meta = ptSecMeta(M, b.sec);
     var secChange = !cur || cur.sec !== b.sec;
     // flowIfWhole: the section starts on the current sheet when it fits there entirely, or, for a
     // row block, when at least its heading and 3 rows fit (the rest continues on the next sheet)
@@ -826,7 +810,7 @@ function ptBuild(mode) {
   var toc = [];
   ['01','02','03','04','05','06','A'].forEach(function(s) {
     if (!pg.secStart[s]) return;
-    toc.push([s, s === '05' ? ptPlano06(M) : PT_SECOES[s].toc, pg.secStart[s] + 1]);
+    toc.push([s, s === '05' ? ptPlano06(M) : ptSecMeta(M, s).toc, pg.secStart[s] + 1]);
   });
   root.insertBefore(ptCapa(M, toc, total), root.firstChild);
   ptHatch(root);

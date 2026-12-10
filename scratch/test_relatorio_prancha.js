@@ -41,6 +41,18 @@ const CASES = {
     folha: null, horas: [24, 30, 50, 20, 26]
   }
 };
+// Emccamp (10/12/2026): scores from the admin CSV; profile and tools from the call. Prevision + TOTVS,
+// 2 critical points and 8 in alert (few critical points: alerts listed and filling priorities).
+// Hours are an estimate from the call (not in the CSV).
+CASES.emccamp = {
+  empresa: 'EMCCAMP', contato: 'Cleber Bezerra', cargo: 'Engenheiro de Obra', consultor: 'Felipe Façanha',
+  obras: '13', prazo: '26', orcamento: '45.000.000', b0: { tipologia: 'mcmv', b03: '3', modeloMO: 'terceirizada', momento: 'crescimento' },
+  ferr: { planejamento: 'Prevision', medicao: 'Prevision', qualidade: 'Construpoint', contratos: 'Controlemp' }, erp: 'totvs',
+  resp: { 'F1.1':1.5,'F1.2':1.5,'F1.3':3,'F1.4':1.5,'F1.6':3,'F1.7':1.5,'F1.5':3,'F2.1':1.5,'F2.2':3,'F2.3':3,
+    'F3.1':1.5,'F3.2':3,'F3.3':3,'F3.4':1.5,'F3.5':1.5,'F4.1':3,'F4.2':3,'F4.3':3,'F4.4':3,
+    'MO.5':3,'MO.6':0,'MO.7':1 },
+  dores: {}, folha: null, horas: [20, 16, 32, 32, 8]
+};
 // PCL with a star on an alert point (F3.4 = 1.5, becomes priority 4) and on a structured point (F2.1 = 3, tool warning)
 CASES.pcl2 = Object.assign({}, CASES.pcl, { dores: Object.assign({}, CASES.pcl.dores, { 'F3.4':'a gente paga o empreiteiro e depois descobre o retrabalho', 'F2.1':'a gente sempre corre atrás de material' }) });
 // PCL with own labor only (Phase III = Folha de Produção, 90 days)
@@ -258,6 +270,12 @@ server.listen(PORT, async () => {
       setTimeout(() => { clearInterval(it); resolve(window.__LAST_PDF_DATA || null); }, 180000);
     }), MODE);
     console.log('PDF em', ((Date.now() - t0) / 1000).toFixed(1), 's');
+    // Save right away: a failing check further down must not lose the PDF
+    if (uri && uri.startsWith('data:application/pdf')) {
+      const tgt0 = path.isAbsolute(OUT) ? OUT : path.join(BASE_DIR, OUT);
+      fs.mkdirSync(path.dirname(tgt0), { recursive: true });
+      fs.writeFileSync(tgt0, Buffer.from(uri.replace(/^data:application\/pdf;[^,]*base64,/, ''), 'base64'));
+    }
 
     const dom = await page.evaluate(() => {
       var root = document.getElementById('ptr-root');
@@ -313,12 +331,14 @@ server.listen(PORT, async () => {
       });
       const gp = getGapPlan(calculateROI());
       gp.rest.forEach(o => { const f = PT_FASE[o.code]; if (((f === 'I' || f === 'II') ? 'Alta' : 'Média') !== o.prioridade) bad.push('ferramenta ' + o.code + ' ' + o.prioridade); });
-      // Section 04 / tool table: only the remaining critical points, by loss source, then phase, then current order
-      if (M.demais.some(d => !gp.rest.some(o => o.code === d.code)) || M.demais.length !== gp.rest.length) bad.push('pontos em alerta na tabela ou crítico faltando');
-      const rk = o => gp.fontesOrd.indexOf(o.fonte), fz = o => ['I', 'II', 'III'].indexOf(PT_FASE[o.code]);
-      const esp = gp.rest.map((o, i) => ({ o, i })).sort((a, b) => (rk(a.o) - rk(b.o)) || (fz(a.o) - fz(b.o)) || (a.i - b.i)).map(k => k.o.code);
+      // Section 04 / tool table: the remaining critical points (plus the alert points when there are fewer than
+      // LIMITE_CRITICOS_ALERTA critical points), by loss source, then phase, then critical before alert, then current order
+      const lst = gp.listaAlertas ? gp.rest.concat(gp.attention) : gp.rest;
+      if (M.demais.some(d => !lst.some(o => o.code === d.code)) || M.demais.length !== lst.length) bad.push('lista da Folha 04 difere da regra (alertas ' + (gp.listaAlertas ? 'listados' : 'só contados') + ')');
+      const rk = o => gp.fontesOrd.indexOf(o.fonte), fz = o => ['I', 'II', 'III'].indexOf(PT_FASE[o.code]), al = o => o.severity === 'critico' ? 0 : 1;
+      const esp = lst.map((o, i) => ({ o, i })).sort((a, b) => (rk(a.o) - rk(b.o)) || (fz(a.o) - fz(b.o)) || (al(a.o) - al(b.o)) || (a.i - b.i)).map(k => k.o.code);
       if (esp.join(',') !== M.demais.map(d => d.code).join(',')) bad.push('ordem do relatório difere da regra: ' + M.demais.map(d => d.code).join(','));
-      if (gp.anchors.some(o => o.severity !== 'critico' && !o.star)) bad.push('ponto em alerta sem ★ virou prioridade');
+      if (!gp.listaAlertas && gp.anchors.some(o => o.severity !== 'critico' && !o.star)) bad.push('ponto em alerta sem ★ virou prioridade');
       // Priority cards on screen: pillar of MO points as P2/P3 and the PDF source names
       if (/Prioridade \d · Mão de obra/i.test(document.getElementById('screen-report').innerText)) bad.push('MO como pilar nos cards');
       if (/Gap-âncora|gaps-âncora/i.test(document.getElementById('screen-report').innerText)) bad.push('"Gap-âncora" ainda na tela');
@@ -330,12 +350,12 @@ server.listen(PORT, async () => {
       if (rows.length !== M.demais.length) bad.push('linhas da ferramenta ' + rows.length + ' x PDF ' + M.demais.length);
       const nFontes = M.demais.filter((d, i) => !i || M.demais[i - 1].fonteKey !== d.fonteKey).length;
       if (grps.length !== nFontes) bad.push('grupos por fonte na ferramenta ' + grps.length + ' x ' + nFontes);
-      rows.forEach((r, i) => { const d = M.demais[i]; if (!d || r[0] !== String(d.n).padStart(2, '0') || r[4] !== d.faseCurta || r[2] !== d.pilar || /^MO$/.test(r[2]) || r[1] !== gp.rest.filter(o => o.code === d.code)[0].gap) bad.push('linha ' + i + ' da ferramenta: ' + r.join('|')); });
+      rows.forEach((r, i) => { const d = M.demais[i]; if (!d || r[0] !== String(d.n).padStart(2, '0') || r[4] !== d.faseCurta || r[2] !== d.pilar || /^MO$/.test(r[2]) || r[1] !== lst.filter(o => o.code === d.code)[0].gap) bad.push('linha ' + i + ' da ferramenta: ' + r.join('|')); });
       if (/Numeração dos pontos igual/.test(document.getElementById('next-steps-container').innerText)) bad.push('nota de numeração ainda na seção 06');
       const card = document.getElementById('opp-table-card').innerText;
       if (/IMEDIATA|PROGRAMADA|Alta|Média|Dia 0|Após o dia 60|Início/i.test(card)) bad.push('palavra de prazo/urgência na tabela de Gaps');
       if (!/Por fonte de perda · \d+ pontos? críticos?/i.test(card)) bad.push('rótulo da tabela de Gaps');
-      if (gp.attention.length && card.indexOf(gp.attention.length + ' pontos estão em alerta') < 0 && card.indexOf('Outro ponto está em alerta') < 0) bad.push('contagem de pontos em alerta na ferramenta');
+      if (!gp.listaAlertas && gp.attention.length && card.indexOf(gp.attention.length + ' pontos estão em alerta') < 0 && card.indexOf('Outro ponto está em alerta') < 0) bad.push('contagem de pontos em alerta na ferramenta');
       return bad;
     });
     check('fase coerente (nome curto), só críticos por fonte de perda, mesma regra no relatório e na tabela de Gaps da ferramenta', coer.length === 0, JSON.stringify(coer));
