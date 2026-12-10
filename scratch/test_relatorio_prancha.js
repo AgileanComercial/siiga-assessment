@@ -251,12 +251,13 @@ server.listen(PORT, async () => {
     // Proposta e diagnóstico focado (telas montadas aqui só para ler o texto; o PDF do relatório vem depois e não depende delas)
     const outras = await page.evaluate(() => {
       var r = {};
-      try { var pb = ptpBuild(); r.proposta = pb.root.innerText; pb.root.parentNode.removeChild(pb.root); } catch (e) { r.proposta = 'ERRO ' + e.message; }
+      // Current proposal (proposta-siiga.js): pages built from the default form, read as text
+      try { var pf = psFichaPadrao(psModel({})); var d = document.createElement('div'); var pp = psBuildPages(pf, {}, 'apresentacao').pages; d.innerHTML = Array.isArray(pp) ? pp.join('') : String(pp); document.body.appendChild(d); r.proposta = d.innerText; d.parentNode.removeChild(d); } catch (e) { r.proposta = 'ERRO ' + e.message; }
       try { focusedPilar = 'f3'; showFocusedResult(); r.focado = document.getElementById('screen-focused-result').innerText; } catch (e) { r.focado = 'ERRO ' + e.message; }
       showScreen('screen-report');
       return r;
     });
-    check('proposta na tela: texto visível sem a palavra "gap" e com o título novo', !GAP.test(outras.proposta) && /Principais pontos críticos do diagnóstico/i.test(outras.proposta) && !/^ERRO/.test(outras.proposta), (outras.proposta.match(GAP) || [outras.proposta.slice(0, 40)])[0]);
+    check('proposta na tela: texto visível sem a palavra "gap" e com o título novo', !GAP.test(outras.proposta) && /Pontos críticos/i.test(outras.proposta) && !/^ERRO/.test(outras.proposta), (outras.proposta.match(GAP) || [outras.proposta.slice(0, 40)])[0]);
     check('diagnóstico focado: texto visível sem a palavra "gap"', !GAP.test(outras.focado) && !/^ERRO/.test(outras.focado), (outras.focado.match(GAP) || [outras.focado.slice(0, 40)])[0]);
 
     // Uses the on-screen dark toggle first: the PDF must come out in the light Direction A anyway.
@@ -401,7 +402,7 @@ server.listen(PORT, async () => {
       const hit = semCarimbo.match(/.{0,40}(folha|MO própria|mão de obra própria|\bHH\b).{0,40}/i);
       check('terceirizada: sem folha / MO própria no PDF', !hit, hit && hit[0]);
       const extra = await page.evaluate(() => {
-        const j = JSON.stringify(buildDiagnosticoJSON().cliente.roiReal);
+        const j = JSON.stringify(calcROIReal(ROI_CAPTURA_FIXA));
         // Whole report screen and the Aha screen (rendered on the way to the report)
         const tela = ['screen-report', 'screen-aha'].map(id => { const e = document.getElementById(id); return e ? e.textContent : ''; }).join('\n');
         const t = tela.match(/.{0,40}(folha|MO própria).{0,40}/i);
@@ -464,7 +465,7 @@ server.listen(PORT, async () => {
         check('rodada 6: A.4 presente', k4 >= 0);
         check('rodada 6: A.4 total = folha 03 (perda ' + nf2(EXP.perdaMes) + ' e ganho ' + nf2(EXP.ganhoMes) + '; folha 03 ' + fMil(EXP.perdaMes) + ' e ' + fMil(EXP.ganhoMes) + ')', a4.indexOf(nf2(EXP.perdaMes)) >= 0 && a4.indexOf(nf2(EXP.ganhoMes)) >= 0 && f03.indexOf(fMil(EXP.ganhoMes)) >= 0);
         const rotulos = Object.keys(EXP.P).filter(k => k !== 'mo' || EXP.P.mo);
-        check('rodada 6: A.4 com uma linha por fonte (perda ÷ ' + EXP.prazo + ' e ganho/mês de cada uma)', rotulos.every(k => a4.indexOf(fMil(EXP.P[k]) + ' ÷ ' + EXP.prazo) >= 0 && a4.indexOf(nf2(EXP.P[k] / EXP.prazo)) >= 0 && a4.indexOf(nf2(EXP.G[k] / EXP.prazo)) >= 0), a4.slice(0, 600));
+        check('rodada 6: A.4 com uma linha por fonte (perda ÷ ' + EXP.prazo + ' e ganho/mês de cada uma)', rotulos.every(k => a4.indexOf(fMilPt(EXP.P[k]) + ' ÷ ' + EXP.prazo) >= 0 && a4.indexOf(nf2(EXP.P[k] / EXP.prazo)) >= 0 && a4.indexOf(nf2(EXP.G[k] / EXP.prazo)) >= 0), a4.slice(0, 600));
         check('rodada 6: A.4 com "Cenário conservador (50% do ganho proposto)" = ' + nf2(EXP.ganhoMes * CONS), a4.indexOf('Cenário conservador (50% do ganho proposto) ' + nf2(EXP.ganhoMes * CONS)) >= 0);
         const hMes = EXP.horasRec * EXP.fator.time;
         check('rodada 6: A.4 indicadores: horas recuperáveis ' + nf1(hMes) + ' h/mês (= ganho das horas ÷ R$ 115/h), ' + nf1(hMes * EXP.prazo) + ' h por obra, ' + (hMes / 176 * 100).toFixed(1).replace('.', ',') + '% de 1 profissional, conservador ' + nf1(hMes * CONS) + ' h/mês',
@@ -474,7 +475,8 @@ server.listen(PORT, async () => {
     }
     check('plano: Fases I e II, depois a Fase III, depois a régua, depois o card do plano de ação', dom.ordem.ok && dom.ordem.I_antes_III && dom.ordem.III_antes_regua && dom.ordem.regua_antes_plano, JSON.stringify(dom.ordem));
     check('folhas 02 e 05 sem IMEDIATA, PROGRAMADA, Dia 0, Após o dia 60 nem Início', !/IMEDIATA|PROGRAMADA|Dia 0|Após o dia 60|início em até|Implantar em até/i.test((dom.pages[1] || '') + (dom.pages[4] || '').split(/PLANO DE TRANSFORMAÇÃO/i)[0]) && !/IMEDIATA|PROGRAMADA/.test(all));
-    check('folha 05: coluna Fase com nome curto, sem coluna de perda e sem nota de rodapé', /I · Planejamento e canteiro/.test(dom.pages[4] || '') && /III · Pagamento da MO/.test(dom.pages[4] || '') && !/Perda por mês sem tratamento/i.test(dom.pages[4] || '') && !/A Fase III vem após|o valor aparece só nos pontos críticos/.test(all));
+    // Emccamp: both labor points are priorities, so no Phase III point is left in the sheet 04 list
+    check('folha 05: coluna Fase com nome curto, sem coluna de perda e sem nota de rodapé', /I · Planejamento e canteiro/.test(dom.pages[4] || '') && (CASE === 'emccamp' || /III · Pagamento da MO/.test(dom.pages[4] || '')) && !/Perda por mês sem tratamento/i.test(dom.pages[4] || '') && !/A Fase III vem após|o valor aparece só nos pontos críticos/.test(all));
     // v5: wording rules and the same total on folhas 02 and 03
     check('sem "Parcial" (status "Em alerta")', !/\bParcial(mente)?\b/.test(all) && /Em alerta/.test(dom.pages[1] || ''));
     check('sem "Confidencial" nem "resumido"/"detalhado" no documento', !/Confidencial/i.test(all) && !/resumido|relatório detalhado/i.test(all));
@@ -559,6 +561,14 @@ server.listen(PORT, async () => {
         check('sem horas: sem a referência antiga "12,25 dias × 8 h"', !/12,25 dias × 8 ?h/.test(all));
       }
       check('sem horas folhas = ' + EXP_FOLHAS, dom.pages.length === EXP_FOLHAS, dom.pages.length);
+    } else if (CASE === 'emccamp') {
+      // Prevision + TOTVS, 2 critical points and 8 in alert (< LIMITE_CRITICOS_ALERTA): alerts listed and filling priorities
+      ['Demais pontos críticos e em alerta', 'Por fonte de perda · 7 pontos em alerta', 'Em alerta · prática existe, mas informal',
+        'Prevision sem integração nativa com o orçamento no TOTVS', 'Sem integração entre o Prevision e o TOTVS',
+        'Painel montado em BI ou Excel paralelo', 'Medição desvinculada do avanço físico e da qualidade'].forEach(t => check('emccamp contém "' + t + '"', semNb(all).replace(/\s+/g, ' ').toLowerCase().indexOf(t.toLowerCase()) >= 0));
+      check('emccamp sem "ERP com integração nativa disponível" e sem lookahead na medição', !/ERP com integração nativa disponível/.test(all) && !/reflexo físico-financeiro no TOTVS[^.]*lookahead/i.test(semNb(all).replace(/\s+/g, ' ')));
+      check('emccamp: 3 prioridades (2 críticas e 1 em alerta)', /2 de 2 pontos críticos; 1 ponto em alerta/.test(semNb(all).replace(/\s+/g, ' ')));
+      check('emccamp folhas = ' + (MODE === 'resumido' ? 8 : 10), dom.pages.length === (MODE === 'resumido' ? 8 : 10), dom.pages.length);
     } else {
       check('título sem artigo: "para Horizonte Engenharia"', allLow.indexOf('plano de transformação operacional para horizonte engenharia') >= 0);
       check('sem linhas de folha própria (terceirizada)', !/Retrabalho pago na folha/.test(all));
