@@ -252,12 +252,15 @@ server.listen(PORT, async () => {
     const outras = await page.evaluate(() => {
       var r = {};
       // Current proposal (proposta-siiga.js): pages built from the default form, read as text
-      try { var pf = psFichaPadrao(psModel({})); var d = document.createElement('div'); var pp = psBuildPages(pf, {}, 'apresentacao').pages; d.innerHTML = Array.isArray(pp) ? pp.join('') : String(pp); document.body.appendChild(d); r.proposta = d.innerText; d.parentNode.removeChild(d); } catch (e) { r.proposta = 'ERRO ' + e.message; }
+      try { var pf = psFichaPadrao(psModel({})); var d = document.createElement('div'); var pp = psBuildPages(pf, {}, 'apresentacao').pages; d.innerHTML = Array.isArray(pp) ? pp.join('') : String(pp); document.body.appendChild(d); r.proposta = d.innerText; d.parentNode.removeChild(d); r.propostaHtml = psDocHtml(Array.isArray(pp) ? pp : [String(pp)], 'Proposta'); } catch (e) { r.proposta = 'ERRO ' + e.message; }
       try { focusedPilar = 'f3'; showFocusedResult(); r.focado = document.getElementById('screen-focused-result').innerText; } catch (e) { r.focado = 'ERRO ' + e.message; }
       showScreen('screen-report');
       return r;
     });
     check('proposta na tela: texto visível sem a palavra "gap" e com o título novo', !GAP.test(outras.proposta) && /Pontos críticos/i.test(outras.proposta) && !/^ERRO/.test(outras.proposta), (outras.proposta.match(GAP) || [outras.proposta.slice(0, 40)])[0]);
+    // Optional: PROPOSTA_HTML=<file inside siiga-assessment> saves the built proposal for a visual check
+    if (process.env.PROPOSTA_HTML && outras.propostaHtml) fs.writeFileSync(path.join(BASE_DIR, process.env.PROPOSTA_HTML), outras.propostaHtml);
+    if (CASE === 'emccamp') check('proposta: "2 pontos críticos e 8 em alerta" e coluna "Ponto"', /2 pontos críticos e 8 em alerta/i.test(outras.proposta) && !/10 pontos críticos/i.test(outras.proposta), (outras.proposta.match(/\d+ pontos? (críticos?|em alerta)[^\n]{0,30}/gi) || []).join(' | '));
     check('diagnóstico focado: texto visível sem a palavra "gap"', !GAP.test(outras.focado) && !/^ERRO/.test(outras.focado), (outras.focado.match(GAP) || [outras.focado.slice(0, 40)])[0]);
 
     // Uses the on-screen dark toggle first: the PDF must come out in the light Direction A anyway.

@@ -185,9 +185,18 @@ function psPontos(M) {
   M.plan.anchors.forEach(function(o, i) { pts.push({ o: o, n: i + 1, prio: true }); });
   rest.forEach(function(o) { pts.push({ o: o, n: o.n, prio: false }); });
   return pts.map(function(p) {
-    return { n: psPad(p.n), code: p.o.code, titulo: psLimpaTermos(ptTituloGap(p.o)), falha: psLimpaTermos(p.o.gap), pil: parseInt(pilarNumDoGap(p.o), 10) || 0, prio: p.prio,
+    return { n: psPad(p.n), code: p.o.code, alerta: p.o.severity !== 'critico', titulo: psLimpaTermos(ptTituloGap(p.o)), falha: psLimpaTermos(p.o.gap), pil: parseInt(pilarNumDoGap(p.o), 10) || 0, prio: p.prio,
       situacao: psLimpaTermos(psSituacao(p.o)), respL: psResp(p.o).l, respS: psResp(p.o).s, frase: p.o.frase ? String(p.o.frase).trim() : '', fonte: p.o.fonte };
   });
+}
+// Contagem de pontos em texto: "10 pontos críticos" ou, com poucos criticos (alertas listados no
+// relatorio), "2 pontos críticos e 8 em alerta"; sem critico nenhum, "8 pontos em alerta".
+function psContaPontos(lista) {
+  var a = lista.filter(function(p) { return p.alerta; }).length, c = lista.length - a;
+  var pc = c + (c === 1 ? ' ponto crítico' : ' pontos críticos');
+  if (!a) return pc;
+  if (!c) return a + (a === 1 ? ' ponto em alerta' : ' pontos em alerta');
+  return pc + ' e ' + a + ' em alerta';
 }
 // Sugestao de objetivos: pelos gaps do diagnostico (prioridades pesam 2, demais criticos 1); "Lean" fecha a lista.
 function psSugereObjetivos(pontos) {
@@ -333,7 +342,7 @@ function psBuildPages(f, imgs, modo) {
 
   // 02 metodologia
   var nPrioPt = nPrio === 1 ? '1 prioridade' : nPrio + ' prioridades';
-  var passos = [['Score de maturidade', 'Pontuação por pilar, até ' + M.score.max + ' pontos'], ['Pontos críticos', nPrioPt + ' e demais pontos críticos'], ['Perda e ganho mensal', 'Valor mensal de cada fonte de perda'], ['Estrutura do escopo', 'Pontos tratados em cada pilar']];
+  var passos = [['Score de maturidade', 'Pontuação por pilar, até ' + M.score.max + ' pontos'], ['Pontos críticos', nPrioPt + ' e demais pontos críticos' + (M.pontos.some(function(p) { return p.alerta; }) ? ' e em alerta' : '')], ['Perda e ganho mensal', 'Valor mensal de cada fonte de perda'], ['Estrutura do escopo', 'Pontos tratados em cada pilar']];
   var flow = '<div class="pil">' + passos.map(function(p, i) { return '<div><div class="lab" style="margin-bottom:4pt">Etapa ' + (i + 1) + '</div><div style="font-size:18pt;font-weight:700;color:var(--titulo);line-height:1.2;height:52pt">' + p[0] + '</div><div style="font-size:15pt;color:var(--corpo);line-height:1.3">' + p[1] + '</div></div>'; }).join('') + '</div>';
   var rows = M.pilares.map(function(p) { return '<tr><td style="width:76pt"><span class="nn">Pilar ' + p.n + '</span></td><td style="width:520pt;font-weight:600">' + esc(p.nome) + '</td><td class="r" style="width:120pt">' + p.max + '</td></tr>'; }).join('');
   pg.met = page(2, 'Metodologia do diagnóstico', '<div class="c">' + flow + '<div class="lab d" style="margin:30pt 0 8pt">Os 4 pilares do método</div><table><thead><tr><th>Pilar</th><th>Nome</th><th class="r">Pontos máx.</th></tr></thead><tbody>' + rows + '</tbody></table></div>',
@@ -342,14 +351,14 @@ function psBuildPages(f, imgs, modo) {
   // 03 resumo
   var pilh = M.pilares.map(function(p) { var pct = Math.round(p.pct * 100); return '<div><div class="lab" style="margin-bottom:4pt">Pilar ' + p.n + '</div><div class="nm">' + esc(p.nome) + '</div><div class="pc">' + pct + '%' + (RES ? '' : '<small>' + psNumBR(p.pts, p.pts % 1 ? 1 : 0) + ' de ' + p.max + '</small>') + '</div><div class="bar"><i style="width:' + Math.min(100, pct) + '%"></i></div></div>'; }).join('');
   var MAXP = 14, pts3 = M.pontos.slice(0, MAXP);
-  var rows3 = pts3.map(function(p) { return '<tr><td style="width:62pt;padding-left:' + (p.prio ? 0 : 17) + 'pt">' + (p.prio ? mk : '') + nn(p.n) + '</td><td style="' + (p.prio ? 'font-weight:600' : '') + '">' + esc(p.titulo) + '</td>' + (RES ? '' : '<td class="m" style="width:90pt">' + (p.pil ? 'Pilar ' + p.pil : '') + '</td>') + '</tr>'; }).join('');
-  if (M.pontos.length > MAXP) rows3 += '<tr><td></td><td class="m"' + (RES ? '' : ' colspan="2"') + '>+ ' + (M.pontos.length - MAXP) + ' pontos críticos adicionais registrados no diagnóstico</td></tr>';
+  var rows3 = pts3.map(function(p) { return '<tr><td style="width:62pt;padding-left:' + (p.prio ? 0 : 17) + 'pt">' + (p.prio ? mk : '') + nn(p.n) + '</td><td style="' + (p.prio ? 'font-weight:600' : '') + '">' + esc(p.titulo) + (p.alerta ? ' <span style="font-weight:400;color:var(--mut)">· em alerta</span>' : '') + '</td>' + (RES ? '' : '<td class="m" style="width:90pt">' + (p.pil ? 'Pilar ' + p.pil : '') + '</td>') + '</tr>'; }).join('');
+  if (M.pontos.length > MAXP) rows3 += '<tr><td></td><td class="m"' + (RES ? '' : ' colspan="2"') + '>+ ' + psContaPontos(M.pontos.slice(MAXP)) + ' adicionais registrados no diagnóstico</td></tr>';
   var nivel = psCap(String(M.score.nivel).replace(/Parcialmente Estruturado/, 'Em alerta').toLowerCase().replace(/\s*\/\s*/g, ', '));
   var moTxt = { terceirizada: 'Terceirizada', propria: 'Própria', mista: 'Mista' }[M.mo] || '';
   var orcTxt = M.orc >= 1e6 ? 'R$ ' + psNumBR(M.orc / 1e6, M.orc % 1e6 ? 1 : 0) + ' mi' : psMoney(M.orc);
   var body3 = '<div class="abs" style="left:385pt;right:75pt;top:148pt"><div class="pil">' + pilh + '</div></div>' +
-    '<div class="abs" style="left:385pt;right:75pt;top:312pt"><div class="lab d" style="margin-bottom:8pt;display:flex;justify-content:space-between"><span>' + M.pontos.length + ' pontos críticos</span><span style="color:var(--mut)">' + mk + prioTxt + '</span></div>' +
-    '<table><thead><tr><th>#</th><th>Ponto crítico</th>' + (RES ? '' : '<th>Pilar</th>') + '</tr></thead><tbody>' + rows3 + '</tbody></table></div>';
+    '<div class="abs" style="left:385pt;right:75pt;top:312pt"><div class="lab d" style="margin-bottom:8pt;display:flex;justify-content:space-between"><span>' + psContaPontos(M.pontos) + '</span><span style="color:var(--mut)">' + mk + prioTxt + '</span></div>' +
+    '<table><thead><tr><th>#</th><th>' + (M.pontos.some(function(p) { return p.alerta; }) ? 'Ponto' : 'Ponto crítico') + '</th>' + (RES ? '' : '<th>Pilar</th>') + '</tr></thead><tbody>' + rows3 + '</tbody></table></div>';
   // resumida: score em % (sem a escala de pontos do metodo)
   var scoreTxt = RES ? Math.round(M.score.score / M.score.max * 100) + '%' : psNumBR(M.score.score, M.score.score % 1 ? 1 : 0) + '<span style="font-size:24pt;color:var(--mut)">/' + M.score.max + '</span>';
   var aside3 = '<div class="abs" style="left:75pt;top:162pt;width:270pt;border-top:1pt solid var(--fio);padding-top:12pt"><div class="lab">Score de maturidade</div><div style="font-size:48pt;font-weight:700;color:var(--laranja-prof);line-height:1.1;margin-top:4pt">' + scoreTxt + '</div><div style="font-size:15pt;color:var(--corpo);margin-top:2pt">' + esc(nivel) + '</div></div>' +
@@ -368,7 +377,7 @@ function psBuildPages(f, imgs, modo) {
     });
     return '<tr><td style="width:500pt;font-weight:600;padding-right:36pt">' + esc(p.falha) + '</td><td style="color:var(--corpo)">' + esc(desc) + fs.map(function(x) { return quoteSpan(x.texto); }).join('') + '</td></tr>';
   }).join('');
-  var nota4 = M.pontos.length > 7 ? '<div style="margin-top:10pt;font-size:13.5pt;line-height:1.3;color:#6B5A50">Os demais ' + (M.pontos.length - 7) + ' pontos críticos estão no resumo do diagnóstico (página ' + PGREF('res') + ').</div>' : '';
+  var nota4 = M.pontos.length > 7 ? '<div style="margin-top:10pt;font-size:13.5pt;line-height:1.3;color:#6B5A50">Os demais ' + psContaPontos(M.pontos.slice(7)) + ' estão no resumo do diagnóstico (página ' + PGREF('res') + ').</div>' : '';
   pg.falhas = page(4, 'Falhas atuais identificadas', '<div class="c rm"><table><thead><tr><th>Falha</th><th>Situação registrada</th></tr></thead><tbody>' + rows4 + '</tbody></table></div>',
     '<div class="aside"><div class="blk"><div class="lab">Registradas no diagnóstico</div><div class="big" style="margin-top:6pt">' + pts4.length + '</div>' + nota4 + '</div></div>');
 
